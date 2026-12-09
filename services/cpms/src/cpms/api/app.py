@@ -36,12 +36,22 @@ class SignalRequest(BaseModel):
     symbol: str = Field(min_length=1, max_length=20)
     side: Literal["LONG", "SHORT"]
     strategy: str | None = None
-    basket_id: str | None = None          # deprecated
-    peers: list[str] | None = None        # deprecated
+    basket_id: str | None = Field(default=None, json_schema_extra={"deprecated": True},
+                                  description="deprecated: wird gespeichert, aber nicht ausgewertet")
+    peers: list[str] | None = Field(default=None, json_schema_extra={"deprecated": True},
+                                    description="deprecated: wird gespeichert, aber nicht ausgewertet")
     validation: Literal["CONFIRM", "DOWNGRADE", "VETO"] | None = None
     ttl_sec: int | None = Field(default=None, ge=1)
     metrics: dict | None = None
     notes: str | None = None
+
+
+class ResumeBody(BaseModel):
+    reset_halt: bool = False
+
+
+class StopBody(BaseModel):
+    stop_price: str
 
 
 def err(status: int, msg: str, detail=None) -> JSONResponse:
@@ -297,9 +307,6 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, q
             repo.kv_set(c, "risk_state", "PAUSED")
         return {"risk_state": "PAUSED"}
 
-    class ResumeBody(BaseModel):
-        reset_halt: bool = False
-
     @app.post("/v1/control/resume")
     def resume(body: ResumeBody | None = None):
         body = body or ResumeBody()
@@ -332,9 +339,6 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, q
     @app.post("/v1/control/reconcile")
     def force_reconcile():
         return command("RECONCILE")
-
-    class StopBody(BaseModel):
-        stop_price: str
 
     @app.post("/v1/control/positions/{symbol}/stop")
     def raise_stop(symbol: str, body: StopBody):

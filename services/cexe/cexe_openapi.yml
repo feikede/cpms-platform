@@ -1,0 +1,468 @@
+# CEXE 1.1.0 (abwaertskompatibel zu 1.0.0). Erzeugt 2026-12-09, abgeglichen mit services/cexe/src/cexe/api.py.
+openapi: 3.0.3
+info:
+  title: CEXE - Crypto Execution Service
+  description: |
+    Ausfuehrungsschicht zwischen CPMS und der Boerse.
+
+    Die Fehlersemantik ist vertraglich bindend, weil CPMS daraus sein
+    Wiederholungsverhalten ableitet:
+
+      * 4xx  fachliche Ablehnung  -> kein erneuter Versuch
+      * 5xx  technische Stoerung  -> erneuter Versuch mit Backoff
+
+    Die `client_order_id` ist der Idempotenzschluessel. Ein wiederholtes
+    POST mit derselben ID erzeugt niemals eine zweite Boersenorder,
+    sondern liefert den Zustand der bestehenden.
+
+    Version 1.1.0 (abwaertskompatibel, Entscheidung Rainer 2026-12-08): neue Felder nur zusaetzlich.
+    fills[].fee_asset, fills[].exchange_trade_id, fills[].quote, fills[].ts_source (EXCHANGE|CEXE);
+    fills[].ts ist immer die Boersenzeit, wenn verfuegbar; fees_by_asset; GET /orders/{client_order_id}/raw.
+    MOCK-Modus: exchange_trade_id beginnt mit "MOCK-". Diese Fills duerfen nie an tax_ledger.
+    Altes CPMS ignoriert die neuen Felder und muss weiterlaufen.
+  version: 1.1.0
+servers:
+- url: http://cexe:8099
+  description: Container im Docker-Netz cpms-net (nicht von aussen erreichbar)
+- url: http://localhost:8099
+  description: lokale Entwicklung
+paths:
+  /orders:
+    post:
+      summary: Order absetzen
+      operationId: submitOrder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderRequest'
+            examples:
+              market_buy:
+                summary: Marktkauf ueber einen USDC-Betrag
+                value:
+                  client_order_id: c0a1b2c3-d4e5-4f60-8a1b-2c3d4e5f6071
+                  product_id: ETH-USDC
+                  side: BUY
+                  type: MARKET
+                  quote_size: '250.00'
+              limit_ioc_buy:
+                summary: Limitierter Kauf, Betrag wird intern in Menge umgerechnet
+                value:
+                  client_order_id: c0a1b2c3-d4e5-4f60-8a1b-2c3d4e5f6072
+                  product_id: ETH-USDC
+                  side: BUY
+                  type: LIMIT_IOC
+                  quote_size: '250.00'
+                  limit_price: '3105.88'
+                  time_in_force_sec: 30
+              market_sell:
+                summary: Verkauf der vollen Menge
+                value:
+                  client_order_id: c0a1b2c3-d4e5-4f60-8a1b-2c3d4e5f6073
+                  product_id: ETH-USDC
+                  side: SELL
+                  type: MARKET
+                  base_size: '0.08051200'
+      responses:
+        '200':
+          description: |
+            Order angenommen oder bereits bekannt. Der Ausfuehrungszustand
+            steht im Feld `status` - auch eine verfallene Order antwortet
+            mit 200 und `status: EXPIRED`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStatus'
+        '400':
+          description: Schemaverletzung oder fachliche Ablehnung. Kein Retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Boerse nicht erreichbar. Retry sinnvoll.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    get:
+      summary: Orderhistorie (Diagnose, von CPMS nicht genutzt)
+      operationId: listOrders
+      parameters:
+      - name: open
+        in: query
+        schema:
+          type: string
+          enum:
+          - 'true'
+      - name: hours
+        in: query
+        schema:
+          type: integer
+          default: 24
+      responses:
+        '200':
+          description: Liste
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orders:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderStatus'
+  /orders/{client_order_id}:
+    parameters:
+    - name: client_order_id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      summary: Orderzustand abfragen
+      description: |
+        Der einzige zulaessige Weg, den Zustand nach einem Timeout zu klaeren.
+        Eine lokal bekannte, an der Boerse noch nicht auffindbare Order
+        antwortet mit `SUBMITTED`, niemals mit 404 - sonst wuerde CPMS sie
+        als abgelehnt verbuchen.
+      operationId: getOrder
+      responses:
+        '200':
+          description: Zustand
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStatus'
+        '404':
+          description: client_order_id vollstaendig unbekannt
+    delete:
+      summary: Order stornieren
+      operationId: cancelOrder
+      responses:
+        '200':
+          description: Zustand nach Stornierung
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStatus'
+        '404':
+          description: unbekannt
+  /balances:
+    get:
+      summary: Bestaende
+      operationId: getBalances
+      responses:
+        '200':
+          description: |
+            `holds` sind durch offene Boersenorders gebundene Betraege.
+            CPMS rechnet `free = balances - holds`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  as_of:
+                    type: string
+                    format: date-time
+                  balances:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  holds:
+                    type: object
+                    additionalProperties:
+                      type: string
+              example:
+                as_of: '2026-08-15T10:18:00Z'
+                balances:
+                  USDC: '798.80'
+                  ETH: '0.10000000'
+                holds:
+                  USDC: '0'
+                  ETH: '0'
+  /health:
+    get:
+      summary: Liveness
+      responses:
+        '200':
+          description: laeuft
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  mode:
+                    $ref: '#/components/schemas/Mode'
+  /ready:
+    get:
+      summary: Readiness inklusive Erreichbarkeit der Boerse
+      responses:
+        '200':
+          description: bereit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Readiness'
+        '503':
+          description: nicht bereit (DB, Boerse bzw. Kurs-DB im MOCK)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Readiness'
+  /config:
+    get:
+      summary: Effektive Konfiguration ohne Geheimnisse
+      responses:
+        '200':
+          description: Konfiguration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Config'
+      description: 'CPMS liest hier `mode` und merkt sich den Modus. Nur bei `mode: LIVE` meldet CPMS Fills an tax_ledger;
+        MOCK-Fills gehen nie dorthin (feste Regel).'
+  /orders/{client_order_id}/raw:
+    parameters:
+    - name: client_order_id
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      operationId: getOrderRaw
+      summary: Unveraenderte Boersenantworten (Belege fuer tax_ledger)
+      responses:
+        '200':
+          description: Rohantworten in Eingangsreihenfolge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  client_order_id:
+                    type: string
+                  responses:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        received_at:
+                          type: string
+                          format: date-time
+                        endpoint:
+                          type: string
+                        payload:
+                          type: object
+                        sha256:
+                          type: string
+                          description: SHA-256 der Rohantwort (Hex)
+                  mode:
+                    type: string
+                    enum:
+                    - LIVE
+                    - MOCK
+        '404':
+          description: client_order_id unbekannt
+components:
+  schemas:
+    OrderRequest:
+      type: object
+      required:
+      - client_order_id
+      - product_id
+      - side
+      - type
+      properties:
+        client_order_id:
+          type: string
+          description: Idempotenzschluessel. Wiederholung erzeugt keine zweite Order.
+        product_id:
+          type: string
+          example: ETH-USDC
+        side:
+          type: string
+          enum:
+          - BUY
+          - SELL
+        type:
+          type: string
+          enum:
+          - MARKET
+          - LIMIT_IOC
+        quote_size:
+          type: string
+          description: |
+            USDC-Betrag. Nur bei BUY. Bei LIMIT_IOC rechnet CEXE intern
+            `base_size = quote_size / limit_price` und rundet auf das
+            Mengenraster des Produkts ab, weil Coinbase bei IOC nur eine
+            Menge entgegennimmt.
+        base_size:
+          type: string
+          description: Coin-Menge. Bei SELL erforderlich.
+        limit_price:
+          type: string
+          description: Bei LIMIT_IOC erforderlich.
+        time_in_force_sec:
+          type: integer
+    OrderStatus:
+      type: object
+      required:
+      - client_order_id
+      - status
+      properties:
+        client_order_id:
+          type: string
+        exchange_order_id:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum:
+          - PENDING
+          - SUBMITTED
+          - PARTIALLY_FILLED
+          - FILLED
+          - CANCELLED
+          - REJECTED
+          - EXPIRED
+        filled_base:
+          type: string
+        filled_quote:
+          type: string
+        avg_fill_price:
+          type: string
+          nullable: true
+        fees:
+          type: string
+        reject_reason:
+          type: string
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+        fills:
+          type: array
+          items:
+            type: object
+            properties:
+              fill_id:
+                type: string
+              ts:
+                type: string
+                format: date-time
+                nullable: true
+              base:
+                type: string
+              price:
+                type: string
+              fee:
+                type: string
+              fee_asset:
+                type: string
+                description: Asset, in dem die Gebuehr anfiel (BNB, USDC oder Basis-Asset)
+              exchange_trade_id:
+                type: string
+                description: Trade-ID der Boerse (myTrades.id); im MOCK-Modus "MOCK-<n>"
+              quote:
+                type: string
+                description: Quote-Menge des Fills (USDC)
+              ts_source:
+                type: string
+                enum:
+                - EXCHANGE
+                - CEXE
+                description: Herkunft von ts
+        fees_by_asset:
+          type: object
+          additionalProperties:
+            type: string
+          description: Gebuehren je Asset (z.B. BNB). `fees` bleibt aus Kompatibilitaet erhalten.
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        reject_reason:
+          type: string
+          nullable: true
+          description: |
+            Von CPMS ausgewertet. Bekannte Werte: VALIDATION_ERROR,
+            INSUFFICIENT_FUNDS, MIN_SIZE, MAX_SIZE, UNKNOWN_PRODUCT,
+            UNKNOWN_ORDER, TRADING_DISABLED, DUPLICATE_CLIENT_ORDER_ID.
+        detail:
+          nullable: true
+    Mode:
+      type: string
+      enum:
+      - LIVE
+      - MOCK
+      description: Beim Start fest gesetzt (CEXE_MODE), Wechsel nur per Neustart.
+    Readiness:
+      type: object
+      properties:
+        ready:
+          type: boolean
+        mode:
+          $ref: '#/components/schemas/Mode'
+        problems:
+          type: array
+          items:
+            type: string
+        as_of:
+          type: string
+          format: date-time
+    Config:
+      type: object
+      required:
+      - mode
+      - version
+      properties:
+        mode:
+          $ref: '#/components/schemas/Mode'
+        version:
+          type: string
+          example: 1.1.0
+        products:
+          type: object
+          description: Produkt-ID (z. B. ETH-USDC) -> Handelsfilter
+          additionalProperties:
+            type: object
+            properties:
+              step_size:
+                type: string
+              min_notional:
+                type: string
+                description: Mindestorderwert in USDC (Dust-Grenze)
+              trading_enabled:
+                type: boolean
+        binance_base_url:
+          type: string
+          nullable: true
+        binance_api_key_set:
+          type: boolean
+        mock:
+          type: object
+          nullable: true
+          description: nur im MOCK-Modus
+          properties:
+            fee_rate:
+              type: string
+            slippage_bps:
+              type: array
+              items:
+                type: integer
+              minItems: 2
+              maxItems: 2
+            max_price_age_sec:
+              type: integer
+            fault_503:
+              type: number
+            fault_lost_response:
+              type: number
+            delay_fill_sec:
+              type: integer

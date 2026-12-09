@@ -18,6 +18,9 @@ services:
       interval: 10s
       retries: 5
     networks: [cpms-net]
+    # only for local testing
+    #ports:
+    #  - 5432:5432
 
 volumes:
   pgdata:

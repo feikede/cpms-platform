@@ -4,7 +4,7 @@ systems:
     kind: random
     enabled: true
     interval_sec: 60
-    instruments: [BTC, ETH, SOL]
+    instruments: [BTC, ETH, SOL, AVAX, UNI, HYPE, LINK, DOGE, LTC]
     ttl_sec: 120
     params:
       p: 0.001388889     # 2/1440

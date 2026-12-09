@@ -1,0 +1,498 @@
+# tax_ledger API 0.1.0. Erzeugt 2026-12-09, abgeglichen mit services/tax_ledger/src/tax_ledger/api.py und service.py.
+openapi: 3.0.3
+info:
+  title: tax_ledger - Steuer-Ledger fuer Krypto (DE, private Veraeusserungsgeschaefte)
+  version: 0.1.0
+  description: |
+    Eigener Service fuer die steuerliche Auswertung (Entscheidung Rainer 2026-12-08). CPMS meldet jeden Fill
+    im LIVE-Modus ueber seinen Postausgang an `POST /v1/executions`; manuelle Buchungen (Einzahlungen,
+    Auszahlungen, BNB-Nachkaeufe) kommen ueber die UI (`tax_ledger_ui`).
+
+    * Bewertung in EUR ueber EURUSDC aus der Kurs-DB (Binance), FIFO je Asset und Konto,
+      Haltefrist nach § 23 EStG in Kalenderjahren (Europe/Berlin), Freigrenze 1.000 EUR.
+    * Berechnungsversion `DE_PRIVATE_EStG23/1.0.0`. Lots und Veraeusserungen werden bei jeder Abfrage
+      deterministisch aus den Eingaben neu berechnet (`input_hash`, `result_hash`).
+    * **MOCK-Fills werden nie angenommen** (feste Regel, Rainer 2026-12-09): `trade_id` mit Praefix `MOCK-`
+      ergibt 422 `MOCK_FILL_REJECTED`, zusaetzlich verhindert ein DB-Constraint die Speicherung.
+    * Idempotenz: eine Ausfuehrung ist eindeutig durch `exchange` + `trade_id`. Wiederholte Meldungen liefern
+      200 `DUPLICATE` und aendern nichts.
+    * Betraege und Mengen sind Strings (Dezimal), Zeiten ISO-8601.
+    * Keine Authentifizierung im Service. Von aussen nur ueber Apache (Anmeldung) und NGINX unter `/tax/api/`.
+
+    Keine Steuerberatung; Ergebnisse mit einem Steuerberater pruefen.
+servers:
+  - url: http://tax-ledger:8000
+    description: im Docker-Netz cpms-net (so ruft CPMS auf)
+  - url: https://{domain}/tax/api
+    description: von aussen ueber Apache (Anmeldung) und NGINX
+    variables:
+      domain: { default: example.org }
+  - url: http://localhost:8000
+    description: lokale Entwicklung
+tags:
+  - name: Eingang
+  - name: Auswertung
+  - name: Berichte
+  - name: System
+paths:
+  /health:
+    get:
+      tags: [System]
+      operationId: health
+      summary: Lebenszeichen
+      responses:
+        '200':
+          description: laeuft
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  time: { type: string, format: date-time }
+  /v1/executions:
+    post:
+      tags: [Eingang]
+      operationId: postExecution
+      summary: Ausfuehrung (Trade-Fill) melden
+      description: |
+        Von CPMS fuer jeden LIVE-Fill aufgerufen (Postausgang, Wiederholung mit Backoff), von der UI fuer manuelle
+        Ausfuehrungen mit `source: MANUAL`. Die EUR-Bewertung ermittelt tax_ledger selbst; nur bei `source: MANUAL`
+        werden `gross_value_eur` und `fee_value_eur` uebernommen. Fehlt ein Kurs, wird die Ausfuehrung trotzdem
+        gespeichert und eine Warnung geliefert.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExecutionIn' }
+      responses:
+        '201':
+          description: angelegt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecutionCreated' }
+        '200':
+          description: bereits vorhanden (idempotent), nichts geaendert
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecutionDuplicate' }
+        '422':
+          description: MOCK-Fill (`MOCK_FILL_REJECTED`) oder ungueltige Eingabe (Validierungsfehler)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Error'
+                  - $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags: [Eingang]
+      operationId: listExecutions
+      summary: Gespeicherte Ausfuehrungen (neueste zuerst, max. 2000)
+      parameters:
+        - name: year
+          in: query
+          required: false
+          description: Kalenderjahr (Europe/Berlin)
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Liste
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  executions:
+                    type: array
+                    items: { $ref: '#/components/schemas/Execution' }
+  /v1/movements:
+    post:
+      tags: [Eingang]
+      operationId: postMovement
+      summary: Manuelle Bestandsbewegung buchen
+      description: Einzahlungen, Auszahlungen, Transfers, Gebuehren, Korrekturen. Erfasst ueber die UI.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MovementIn' }
+      responses:
+        '201':
+          description: angelegt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Created' }
+        '400':
+          description: unbekannter `movement_type` (`INVALID_TYPE`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: Validierungsfehler
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HTTPValidationError' }
+    get:
+      tags: [Eingang]
+      operationId: listMovements
+      summary: Alle Bewegungen (neueste zuerst)
+      responses:
+        '200':
+          description: Liste
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  movements:
+                    type: array
+                    items: { $ref: '#/components/schemas/Movement' }
+  /v1/recalculate:
+    post:
+      tags: [Auswertung]
+      operationId: recalculate
+      summary: FIFO-Berechnung neu ausfuehren
+      responses:
+        '200':
+          description: Ergebnis des Laufs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CalcRun' }
+  /v1/lots:
+    get:
+      tags: [Auswertung]
+      operationId: listLots
+      summary: Anschaffungs-Lots (FIFO)
+      parameters:
+        - name: open_only
+          in: query
+          schema: { type: boolean, default: true }
+      responses:
+        '200':
+          description: Lots, nach Asset und Anschaffungszeit
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lots:
+                    type: array
+                    items: { $ref: '#/components/schemas/TaxLot' }
+  /v1/disposals:
+    get:
+      tags: [Auswertung]
+      operationId: listDisposals
+      summary: Veraeusserungen eines Steuerjahres
+      parameters:
+        - name: year
+          in: query
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Veraeusserungen, nach Zeitpunkt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  disposals:
+                    type: array
+                    items: { $ref: '#/components/schemas/TaxDisposal' }
+  /v1/balances:
+    get:
+      tags: [Auswertung]
+      operationId: getBalances
+      summary: Bestaende laut Ledger zu einem Zeitpunkt
+      parameters:
+        - name: at
+          in: query
+          required: false
+          description: Stichtag, Standard jetzt
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Bestaende je Konto und Asset
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  as_of: { type: string, format: date-time }
+                  balances:
+                    type: object
+                    description: account_id -> (Asset -> Menge)
+                    additionalProperties:
+                      type: object
+                      additionalProperties: { $ref: '#/components/schemas/Decimal' }
+                  warnings:
+                    type: array
+                    items: { type: string }
+  /v1/reports/{year}/summary:
+    get:
+      tags: [Berichte]
+      operationId: getYearSummary
+      summary: Jahreszusammenfassung (Anlage SO, private Veraeusserungsgeschaefte)
+      parameters:
+        - $ref: '#/components/parameters/Year'
+      responses:
+        '200':
+          description: Zusammenfassung
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/YearSummary' }
+  /v1/reports/{year}/export:
+    get:
+      tags: [Berichte]
+      operationId: exportYear
+      summary: Export-Paket als ZIP
+      description: |
+        Enthaelt `reports/` (annual-summary, taxable-disposals, non-taxable-disposals, trading-fees, asset-summary
+        als CSV), `ledger/` (trade-executions, asset-movements, market-valuations, closing-tax-lots als CSV) und
+        `methodology.md`. Noch nicht enthalten (siehe docs/status.md): `tax-report-YYYY.pdf`,
+        `opening-tax-lots`, `reconciliation/*`, `evidence/*`.
+      parameters:
+        - $ref: '#/components/parameters/Year'
+      responses:
+        '200':
+          description: ZIP, Dateiname `tax-report-DE-{year}.zip`
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+components:
+  parameters:
+    Year:
+      name: year
+      in: path
+      required: true
+      description: Steuerjahr (Kalenderjahr Europe/Berlin)
+      schema: { type: integer, example: 2026 }
+  schemas:
+    Decimal:
+      type: string
+      pattern: '^-?\d+(\.\d+)?$'
+      description: Dezimalzahl als String
+      example: '0.10000000'
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, example: MOCK_FILL_REJECTED }
+        detail: { type: string, nullable: true }
+    ExecutionIn:
+      type: object
+      required: [exchange, account_id, trade_id, executed_at, symbol, side, base_asset, quote_asset,
+                 base_quantity, quote_quantity, execution_price]
+      properties:
+        exchange: { type: string, example: binance }
+        account_id: { type: string, example: binance-main }
+        trade_id:
+          type: string
+          description: Trade-ID der Boerse (CEXE `fills[].exchange_trade_id`). Praefix `MOCK-` wird abgelehnt.
+          example: '123456789'
+        order_id: { type: string, nullable: true }
+        client_order_id: { type: string, nullable: true }
+        executed_at: { type: string, format: date-time, description: Boersenzeit des Fills }
+        ts_source: { type: string, nullable: true, enum: [EXCHANGE, CEXE] }
+        symbol: { type: string, example: ETHUSDC }
+        side: { type: string, enum: [BUY, SELL] }
+        base_asset: { type: string, example: ETH }
+        quote_asset: { type: string, example: USDC }
+        base_quantity: { $ref: '#/components/schemas/Decimal' }
+        quote_quantity: { $ref: '#/components/schemas/Decimal' }
+        execution_price: { $ref: '#/components/schemas/Decimal' }
+        fee_asset: { type: string, nullable: true, example: BNB }
+        fee_quantity:
+          allOf: [{ $ref: '#/components/schemas/Decimal' }]
+          default: '0'
+        source:
+          type: string
+          nullable: true
+          description: '`MANUAL` fuer Buchungen aus der UI, sonst CPMS'
+          example: CPMS
+        raw:
+          type: array
+          nullable: true
+          description: Rohantworten der Boerse aus CEXE `GET /orders/{id}/raw` (Beleg)
+          items: { type: object }
+        gross_value_eur:
+          allOf: [{ $ref: '#/components/schemas/Decimal' }]
+          nullable: true
+          description: 'nur bei `source: MANUAL` (z. B. BNB-Nachkauf), sonst bewertet tax_ledger selbst'
+        fee_value_eur:
+          allOf: [{ $ref: '#/components/schemas/Decimal' }]
+          nullable: true
+          description: 'nur bei `source: MANUAL`'
+    ExecutionCreated:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [CREATED] }
+        gross_value_eur:
+          allOf: [{ $ref: '#/components/schemas/Decimal' }]
+          nullable: true
+        warnings:
+          type: array
+          items: { type: string }
+          example: ['EUR-Bewertung fehlt (NFR-13)']
+    ExecutionDuplicate:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [DUPLICATE] }
+    Execution:
+      type: object
+      description: Gespeicherte Ausfuehrung (Tabelle trade_executions)
+      properties:
+        id: { type: string, format: uuid }
+        exchange: { type: string }
+        account_id: { type: string }
+        trade_id: { type: string }
+        order_id: { type: string, nullable: true }
+        client_order_id: { type: string, nullable: true }
+        executed_at: { type: string, format: date-time }
+        ts_source: { type: string, nullable: true }
+        symbol: { type: string }
+        side: { type: string, enum: [BUY, SELL] }
+        base_asset: { type: string }
+        quote_asset: { type: string }
+        base_quantity: { $ref: '#/components/schemas/Decimal' }
+        quote_quantity: { $ref: '#/components/schemas/Decimal' }
+        execution_price: { $ref: '#/components/schemas/Decimal' }
+        fee_asset: { type: string, nullable: true }
+        fee_quantity: { $ref: '#/components/schemas/Decimal' }
+        gross_value_eur: { allOf: [{ $ref: '#/components/schemas/Decimal' }], nullable: true }
+        fee_value_eur: { allOf: [{ $ref: '#/components/schemas/Decimal' }], nullable: true }
+        valuation_id: { type: string, format: uuid, nullable: true }
+        fee_valuation_id: { type: string, format: uuid, nullable: true }
+        raw_payload_id: { type: string, format: uuid, nullable: true }
+        source: { type: string, enum: [CPMS, MANUAL] }
+        recorded_at: { type: string, format: date-time }
+    MovementType:
+      type: string
+      enum: [CRYPTO_DEPOSIT, STAKING_REWARD, INTEREST, REBATE, CRYPTO_WITHDRAWAL, INTERNAL_TRANSFER,
+             NETWORK_FEE, ADJUSTMENT, FIAT_DEPOSIT, FIAT_WITHDRAWAL]
+      description: |
+        Zugaenge mit Anschaffung: CRYPTO_DEPOSIT, STAKING_REWARD, INTEREST, REBATE.
+        Einkuenfte nach § 22 Nr. 3 EStG (Staking, Zinsen, Rebates) werden noch nicht berechnet, nur gewarnt.
+    MovementIn:
+      type: object
+      required: [movement_type, asset, quantity, occurred_at, account_id]
+      properties:
+        movement_type: { $ref: '#/components/schemas/MovementType' }
+        asset: { type: string, example: USDC }
+        quantity: { $ref: '#/components/schemas/Decimal' }
+        occurred_at: { type: string, format: date-time }
+        account_id: { type: string, example: binance-main }
+        origin: { type: string, nullable: true }
+        destination: { type: string, nullable: true, description: bei INTERNAL_TRANSFER das Zielkonto }
+        reference: { type: string, nullable: true }
+        tx_hash: { type: string, nullable: true }
+        network: { type: string, nullable: true }
+        value_eur:
+          allOf: [{ $ref: '#/components/schemas/Decimal' }]
+          nullable: true
+          description: Anschaffungskosten bzw. EUR-Wert
+        acquired_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: urspruenglicher Anschaffungszeitpunkt bei Einzahlung von Altbestand (Haltefrist)
+        note: { type: string, nullable: true }
+    Movement:
+      allOf:
+        - $ref: '#/components/schemas/MovementIn'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            source: { type: string, example: MANUAL }
+            raw_payload_id: { type: string, format: uuid, nullable: true }
+            recorded_at: { type: string, format: date-time }
+    Created:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [CREATED] }
+    CalcRun:
+      type: object
+      properties:
+        calculation_version: { type: string, example: DE_PRIVATE_EStG23/1.0.0 }
+        input_hash: { type: string, description: SHA-256 der Eingaben }
+        result_hash: { type: string, description: SHA-256 des Ergebnisses }
+        lots: { type: integer }
+        disposals: { type: integer }
+        warnings:
+          type: array
+          items: { type: string }
+    TaxLot:
+      type: object
+      properties:
+        lot_id: { type: string }
+        asset: { type: string }
+        account_id: { type: string }
+        acquired_at: { type: string, format: date-time }
+        acquisition_id: { type: string, description: ID der erzeugenden Ausfuehrung oder Bewegung }
+        original_quantity: { $ref: '#/components/schemas/Decimal' }
+        remaining_quantity: { $ref: '#/components/schemas/Decimal' }
+        acquisition_cost_eur: { $ref: '#/components/schemas/Decimal' }
+        unit_cost_eur: { $ref: '#/components/schemas/Decimal' }
+        acquisition_fee_eur: { $ref: '#/components/schemas/Decimal' }
+        remaining_cost_eur: { $ref: '#/components/schemas/Decimal' }
+        cost_missing: { type: boolean, description: Anschaffungskosten unbekannt (Bewertung fehlte) }
+    TaxDisposal:
+      type: object
+      properties:
+        disposal_id: { type: string }
+        trade_id: { type: string }
+        lot_id: { type: string, nullable: true }
+        asset: { type: string }
+        account_id: { type: string }
+        quantity: { $ref: '#/components/schemas/Decimal' }
+        acquired_at: { type: string, format: date-time, nullable: true }
+        disposed_at: { type: string, format: date-time }
+        holding_period_days: { type: integer, nullable: true }
+        acquisition_cost_eur: { $ref: '#/components/schemas/Decimal' }
+        proceeds_eur: { $ref: '#/components/schemas/Decimal' }
+        disposal_fee_eur: { $ref: '#/components/schemas/Decimal' }
+        realized_pnl_eur: { $ref: '#/components/schemas/Decimal' }
+        tax_relevant: { type: boolean, description: innerhalb der einjaehrigen Haltefrist }
+        tax_regime: { type: string, example: DE_PRIVATE_EStG23 }
+        tax_year: { type: integer }
+        calculation_version: { type: string }
+        kind: { type: string, enum: [TRADE, FEE, NETWORK_FEE, ADJUSTMENT] }
+        warning: { type: string, nullable: true }
+    YearSummary:
+      type: object
+      properties:
+        tax_year: { type: integer }
+        calculation_version: { type: string }
+        taxable_net_gain_eur: { $ref: '#/components/schemas/Decimal' }
+        trade_executions: { type: integer }
+        positive_results_eur: { $ref: '#/components/schemas/Decimal' }
+        negative_results_eur: { $ref: '#/components/schemas/Decimal' }
+        outside_holding_period_eur:
+          allOf: [{ $ref: '#/components/schemas/Decimal' }]
+          description: Ergebnis ausserhalb der Haltefrist (nicht steuerbar)
+        fees_considered_eur: { $ref: '#/components/schemas/Decimal' }
+        by_asset_eur:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/Decimal' }
+        freigrenze_eur: { type: string, example: '1000' }
+        freigrenze_note: { type: string, nullable: true }
+        warnings:
+          type: array
+          items: { type: string }
+        disclaimer: { type: string }
+    HTTPValidationError:
+      type: object
+      properties:
+        detail:
+          type: array
+          items:
+            type: object
+            properties:
+              loc:
+                type: array
+                items: { oneOf: [{ type: string }, { type: integer }] }
+              msg: { type: string }
+              type: { type: string }

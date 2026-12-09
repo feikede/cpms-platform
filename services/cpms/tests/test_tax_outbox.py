@@ -1,5 +1,5 @@
 """Feste Regel: MOCK-Fills gehen nie an tax_ledger. LIVE-Fills landen idempotent im Postausgang."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -60,6 +60,7 @@ def test_live_enqueue_idempotent_and_dispatch(eng):
 
     http = httpx.Client(base_url="http://tax", transport=httpx.MockTransport(handler))
     cexe = SimpleNamespace(raw=lambda coid: SimpleNamespace(status_code=404, body={}))
-    assert dispatch(eng, http, cexe, TS) == 1
+    later = datetime.now(timezone.utc) + timedelta(minutes=1)   # next_attempt_at ist DB-now()
+    assert dispatch(eng, http, cexe, later) == 1
     assert len(seen) == 1 and b'"trade_id":"555"' in seen[0].content.replace(b" ", b"")
-    assert dispatch(eng, http, cexe, TS) == 0
+    assert dispatch(eng, http, cexe, later) == 0

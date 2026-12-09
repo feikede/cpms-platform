@@ -1,0 +1,460 @@
+# quotes-api 1.1.0. Erzeugt 2026-12-09 aus specs/quotes_openapi.yml, abgeglichen mit services/quotes_api/src/quotes_api/app.py.
+openapi: 3.0.3
+info:
+  title: quotes-api (Crypto Prices API, Binance)
+  version: 1.1.0
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  description: |-
+    Nur lesende Kurs-API fuer Web-Apps (SPAs). Schnittstelle wie die alte Crypto Prices API 1.0.1 (Coinbase),
+    die Daten kommen jetzt aus der Kurs-DB `quotes`, die der Kursabruf minuetlich von Binance fuellt
+    (bid/ask gegen USDC, dazu immer EURUSDC und BNBUSDC).
+
+    Abbildung auf das alte Format:
+      * `fetch_id` / `timestamp` = Minute (bzw. Intervallbeginn) der Kurszeile, `fetch_id` in Millisekunden
+      * Schluessel in `quotes` = Basis-Waehrung (BTC, ETH, SOL, BNB, EUR), Kurse in USDC
+      * `price` = Mittelkurs (bid+ask)/2
+      * `volume_24h` ist immer 0 - nicht verwenden
+
+    Erweiterungen in 1.1.0 (optional, abwaertskompatibel): Parameter `interval` (1m, 1h, 1d) und Feld `source` je Kurs.
+    Zeitangaben ohne Zeitzone gelten als UTC. CORS nur fuer die konfigurierten App-Domains (QUOTES_CORS_ORIGINS).
+servers:
+- url: https://{domain}/quotes
+  description: ueber Apache und NGINX (rate-limitiert)
+  variables:
+    domain:
+      default: example.org
+- url: http://quotes-api:8097
+  description: im Docker-Netz cpms-net
+- url: http://localhost:8097
+  description: lokale Entwicklung
+paths:
+  /health:
+    get:
+      summary: Health Check
+      description: Returns the health status of the API server
+      operationId: healthCheck
+      tags:
+      - System
+      responses:
+        '200':
+          description: API is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  timestamp:
+                    type: string
+                    format: date-time
+                    example: '2024-01-15T10:30:00Z'
+              example:
+                status: healthy
+                timestamp: '2024-01-15T10:30:00Z'
+  /prices:
+    get:
+      summary: Get Price Data
+      description: Kurse fuer einen Zeitraum, ein Eintrag je Minute (bzw. je Stunde/Tag bei `interval`). Bei 1h/1d
+        ist der Wert der letzte Minutenkurs im Intervall. `interval=1m` erlaubt hoechstens 7 Tage (QUOTES_MAX_DAYS_1M),
+        sonst 400.
+      operationId: getPrices
+      tags:
+      - Prices
+      parameters:
+      - name: start_time
+        in: query
+        required: true
+        description: |
+          Start datetime for the query period (Kursminute, UTC). Accepts multiple formats:
+          - ISO format: 2024-01-15T10:30:00Z
+          - DateTime: 2024-01-15 10:30:00
+          - Date only: 2024-01-15
+        schema:
+          type: string
+        examples:
+          iso_format:
+            value: '2024-01-15T10:30:00Z'
+            summary: ISO format with timezone
+          datetime_format:
+            value: '2024-01-15 10:30:00'
+            summary: Standard datetime format
+          date_only:
+            value: '2024-01-15'
+            summary: Date only (uses 00:00:00 time)
+      - name: end_time
+        in: query
+        required: true
+        description: |
+          End datetime for the query period (Kursminute, UTC). Must be after start_time.
+          Accepts the same formats as start_time.
+        schema:
+          type: string
+        examples:
+          iso_format:
+            value: '2024-01-16T10:30:00Z'
+            summary: ISO format with timezone
+          datetime_format:
+            value: '2024-01-16 10:30:00'
+            summary: Standard datetime format
+          date_only:
+            value: '2024-01-16'
+            summary: Date only (uses 00:00:00 time)
+      - name: currencies
+        in: query
+        required: false
+        description: |
+          Optional comma-separated list of currency codes to filter results.
+          Case insensitive. If not provided, all currencies are returned.
+        schema:
+          type: string
+        examples:
+          single_currency:
+            value: BTC
+            summary: Single currency
+          multiple_currencies:
+            value: BTC,ETH,SOL
+            summary: Multiple currencies
+          case_insensitive:
+            value: btc,eth
+            summary: Case insensitive input
+      - name: interval
+        in: query
+        required: false
+        description: 'Aufloesung: 1m (Standard, max. 7 Tage), 1h oder 1d.'
+        schema:
+          type: string
+          enum:
+          - 1m
+          - 1h
+          - 1d
+          default: 1m
+      responses:
+        '200':
+          description: Successfully retrieved price data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PriceRecord'
+                  metadata:
+                    $ref: '#/components/schemas/QueryMetadata'
+              examples:
+                successful_response:
+                  summary: Successful response with price data
+                  value:
+                    data:
+                    - fetch_id: 1705320000000
+                      timestamp: '2024-01-15T10:00:00+00:00'
+                      quotes:
+                        BTC:
+                          price: 45250.75
+                          bid: 45250.5
+                          ask: 45251.0
+                          volume_24h: 0
+                        ETH:
+                          price: 2685.5
+                          bid: 2685.25
+                          ask: 2685.75
+                          volume_24h: 0
+                        SOL:
+                          price: 98.25
+                          bid: 98.24
+                          ask: 98.26
+                          volume_24h: 0
+                    - fetch_id: 1705323600000
+                      timestamp: '2024-01-15T11:00:00+00:00'
+                      quotes:
+                        BTC:
+                          price: 45180.25
+                          bid: 45180.0
+                          ask: 45180.5
+                          volume_24h: 0
+                        ETH:
+                          price: 2692.75
+                          bid: 2692.5
+                          ask: 2693.0
+                          volume_24h: 0
+                    metadata:
+                      start_time: 1705312800000
+                      end_time: 1705320000000
+                      total_records: 2
+                      currencies_filter: null
+                empty_response:
+                  summary: No data found for the specified period
+                  value:
+                    data: []
+                    metadata:
+                      start_time: 1705744800000
+                      end_time: 1705752000000
+                      total_records: 0
+                      currencies_filter: null
+        '400':
+          description: Bad request - invalid parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missing_parameters:
+                  summary: Missing required parameters
+                  value:
+                    error: Both start_time and end_time parameters are required
+                    example: /prices?start_time=2024-01-01&end_time=2024-01-02
+                invalid_datetime:
+                  summary: Invalid datetime format
+                  value:
+                    error: 'Invalid datetime format: invalid-date'
+                invalid_time_range:
+                  summary: Invalid time range
+                  value:
+                    error: start_time must be before end_time
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Database error occurred
+  /currencies:
+    get:
+      summary: Get Available Currencies
+      description: Retrieve a list of all currencies available in the database
+      operationId: getCurrencies
+      tags:
+      - Metadata
+      responses:
+        '200':
+          description: Successfully retrieved currency list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  currencies:
+                    type: array
+                    items:
+                      type: string
+                    description: Array of currency codes
+                  count:
+                    type: integer
+                    description: Total number of currencies
+              example:
+                currencies:
+                - ADA
+                - AVAX
+                - BTC
+                - ETH
+                - LINK
+                - SOL
+                - UNI
+                - XRP
+                count: 8
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /stats:
+    get:
+      summary: Get Database Statistics
+      description: Retrieve basic statistics about the price data in the database
+      operationId: getStats
+      tags:
+      - Metadata
+      responses:
+        '200':
+          description: Successfully retrieved database statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total_records:
+                    type: integer
+                    description: Total number of price records in the database
+                  total_fetch_sessions:
+                    type: integer
+                    description: Total number of distinct fetch sessions
+                  total_currencies:
+                    type: integer
+                    description: Total number of distinct currencies
+                  earliest_record:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: Timestamp of the earliest record
+                  latest_record:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: Timestamp of the latest record
+              example:
+                total_records: 1256
+                total_fetch_sessions: 157
+                total_currencies: 8
+                earliest_record: '2024-01-01T00:00:00+00:00'
+                latest_record: '2024-01-15T15:30:00+00:00'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    PriceRecord:
+      type: object
+      description: A single price record containing all currency quotes for a specific fetch session
+      required:
+      - fetch_id
+      - timestamp
+      - quotes
+      properties:
+        fetch_id:
+          type: integer
+          format: int64
+          description: Unique identifier for the fetch session (millisecond timestamp)
+          example: 1705320000000
+        timestamp:
+          type: string
+          format: date-time
+          description: ISO timestamp when the data was fetched
+          example: '2024-01-15T10:00:00+00:00'
+        quotes:
+          type: object
+          description: Object containing price, bid, ask data for each currency
+          additionalProperties:
+            $ref: '#/components/schemas/CurrencyQuote'
+          example:
+            BTC:
+              price: 45250.75
+              bid: 45250.5
+              ask: 45251.0
+              volume_24h: 0
+            ETH:
+              price: 2685.5
+              bid: 2685.25
+              ask: 2685.75
+              volume_24h: 0
+    CurrencyQuote:
+      type: object
+      description: Price, bid, ask information for a specific currency
+      required:
+      - price
+      - bid
+      - ask
+      - volume_24h
+      properties:
+        price:
+          type: number
+          format: double
+          description: Mittelkurs (bid+ask)/2 in USDC
+          minimum: 0
+          example: 45250.75
+        bid:
+          type: number
+          format: double
+          description: Best bid price in USDC
+          minimum: 0
+          example: 45250.5
+        ask:
+          type: number
+          format: double
+          description: Best ask price in USDC
+          minimum: 0
+          example: 45251.0
+        volume_24h:
+          type: number
+          format: double
+          description: immer 0 (Binance-Abruf liefert kein Volumen) - nicht verwenden
+          minimum: 0
+          example: 1234567.89
+        source:
+          type: string
+          enum:
+          - ticker
+          - kline
+          description: '1.1.0: ticker = bookTicker-Abruf, kline = aus 1m-Kerzen nachgefuellt (Luecke)'
+    QueryMetadata:
+      type: object
+      description: Metadata about the query and results
+      required:
+      - start_time
+      - end_time
+      - total_records
+      properties:
+        start_time:
+          type: integer
+          format: int64
+          description: Start time used in the query, as a Unix timestamp in milliseconds
+          example: 1705312800000
+        end_time:
+          type: integer
+          format: int64
+          description: End time used in the query, as a Unix timestamp in milliseconds
+          example: 1705320000000
+        total_records:
+          type: integer
+          description: Number of records returned
+          minimum: 0
+          example: 2
+        currencies_filter:
+          type: array
+          items:
+            type: string
+          nullable: true
+          description: Currency filter applied to the query (null if no filter)
+          example:
+          - BTC
+          - ETH
+    ErrorResponse:
+      type: object
+      description: Standard error response
+      required:
+      - error
+      properties:
+        error:
+          type: string
+          description: Human-readable error message
+          example: Both start_time and end_time parameters are required
+        example:
+          type: string
+          description: Example of correct usage (when applicable)
+          example: /prices?start_time=2024-01-01&end_time=2024-01-02
+  examples:
+    BasicPriceQuery:
+      summary: Basic price query for a day
+      value:
+        start_time: '2024-01-15'
+        end_time: '2024-01-16'
+    FilteredPriceQuery:
+      summary: Filtered query for specific currencies
+      value:
+        start_time: '2024-01-15T10:00:00Z'
+        end_time: '2024-01-15T12:00:00Z'
+        currencies: BTC,ETH,SOL
+    HourlyPriceQuery:
+      summary: Hourly data query
+      value:
+        start_time: '2024-01-15 09:00:00'
+        end_time: '2024-01-15 11:00:00'
+tags:
+- name: Prices
+  description: Operations related to cryptocurrency price data
+- name: Metadata
+  description: Operations for retrieving metadata about available data
+- name: System
+  description: System health and status endpoints
+externalDocs:
+  description: Find more info about Coinbase API
+  url: https://docs.cloud.coinbase.com/advanced-trade-api/docs/welcome
