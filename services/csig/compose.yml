@@ -1,0 +1,17 @@
+# CSIG laeuft auf demselben Host in cpms-net und sendet direkt an cpos-api:8098 (ohne Proxy).
+services:
+  csig:
+    build:
+      context: ../..
+      dockerfile: services/csig/Dockerfile
+    image: csig:${CPMS_VERSION:-dev}
+    container_name: csig
+    restart: unless-stopped
+    env_file: ./csig.env
+    volumes:
+      - ./csig.yaml:/app/csig.yaml:ro
+    networks: [cpms-net]
+
+networks:
+  cpms-net:
+    external: true

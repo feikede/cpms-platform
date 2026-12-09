@@ -1,0 +1,15 @@
+# CEXE: Modus wird beim Start fest gesetzt (CEXE_MODE=LIVE|MOCK), Wechsel nur per Neustart.
+services:
+  cexe:
+    build:
+      context: ../..
+      dockerfile: services/cexe/Dockerfile
+    image: cexe:${CPMS_VERSION:-dev}
+    container_name: cexe
+    restart: unless-stopped
+    env_file: ./cexe.env
+    networks: [cpms-net]
+
+networks:
+  cpms-net:
+    external: true

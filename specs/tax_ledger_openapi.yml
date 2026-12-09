@@ -1,0 +1,428 @@
+openapi: 3.1.0
+info:
+  title: tax_ledger
+  version: 0.1.0
+  description: tax_ledger API, generiert aus services/tax_ledger (FastAPI). Massgeblich
+    ist der Code; bei Aenderungen neu erzeugen (siehe docs/entwicklung.md).
+paths:
+  /health:
+    get:
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /v1/executions:
+    post:
+      summary: Post Execution
+      operationId: post_execution_v1_executions_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      summary: List Executions
+      operationId: list_executions_v1_executions_get
+      parameters:
+      - name: year
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/movements:
+    get:
+      summary: List Movements
+      operationId: list_movements_v1_movements_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+    post:
+      summary: Post Movement
+      operationId: post_movement_v1_movements_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MovementIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/recalculate:
+    post:
+      summary: Recalc
+      operationId: recalc_v1_recalculate_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /v1/lots:
+    get:
+      summary: Lots
+      operationId: lots_v1_lots_get
+      parameters:
+      - name: open_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+          title: Open Only
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/disposals:
+    get:
+      summary: Disposals
+      operationId: disposals_v1_disposals_get
+      parameters:
+      - name: year
+        in: query
+        required: true
+        schema:
+          type: integer
+          title: Year
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/balances:
+    get:
+      summary: Balances
+      operationId: balances_v1_balances_get
+      parameters:
+      - name: at
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: At
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/reports/{year}/summary:
+    get:
+      summary: Summary
+      operationId: summary_v1_reports__year__summary_get
+      parameters:
+      - name: year
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Year
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /v1/reports/{year}/export:
+    get:
+      summary: Export
+      operationId: export_v1_reports__year__export_get
+      parameters:
+      - name: year
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Year
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+components:
+  schemas:
+    ExecutionIn:
+      properties:
+        exchange:
+          type: string
+          title: Exchange
+        account_id:
+          type: string
+          title: Account Id
+        trade_id:
+          type: string
+          title: Trade Id
+        order_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Order Id
+        client_order_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Order Id
+        executed_at:
+          type: string
+          format: date-time
+          title: Executed At
+        ts_source:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ts Source
+        symbol:
+          type: string
+          title: Symbol
+        side:
+          type: string
+          enum:
+          - BUY
+          - SELL
+          title: Side
+        base_asset:
+          type: string
+          title: Base Asset
+        quote_asset:
+          type: string
+          title: Quote Asset
+        base_quantity:
+          type: string
+          title: Base Quantity
+        quote_quantity:
+          type: string
+          title: Quote Quantity
+        execution_price:
+          type: string
+          title: Execution Price
+        fee_asset:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fee Asset
+        fee_quantity:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fee Quantity
+          default: '0'
+        source:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source
+        raw:
+          anyOf:
+          - items: {}
+            type: array
+          - type: 'null'
+          title: Raw
+        gross_value_eur:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Gross Value Eur
+        fee_value_eur:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fee Value Eur
+      type: object
+      required:
+      - exchange
+      - account_id
+      - trade_id
+      - executed_at
+      - symbol
+      - side
+      - base_asset
+      - quote_asset
+      - base_quantity
+      - quote_quantity
+      - execution_price
+      title: ExecutionIn
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    MovementIn:
+      properties:
+        movement_type:
+          type: string
+          title: Movement Type
+        asset:
+          type: string
+          title: Asset
+        quantity:
+          type: string
+          title: Quantity
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+        account_id:
+          type: string
+          title: Account Id
+        origin:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Origin
+        destination:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Destination
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        tx_hash:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tx Hash
+        network:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Network
+        value_eur:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Value Eur
+          description: Anschaffungskosten bzw. EUR-Wert
+        acquired_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Acquired At
+        note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Note
+      type: object
+      required:
+      - movement_type
+      - asset
+      - quantity
+      - occurred_at
+      - account_id
+      title: MovementIn
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError

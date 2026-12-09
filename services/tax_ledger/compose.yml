@@ -1,0 +1,14 @@
+services:
+  tax-ledger:
+    build:
+      context: ../..
+      dockerfile: services/tax_ledger/Dockerfile
+    image: tax-ledger:${CPMS_VERSION:-dev}
+    container_name: tax-ledger
+    restart: unless-stopped
+    env_file: ./tax_ledger.env
+    networks: [cpms-net]
+
+networks:
+  cpms-net:
+    external: true

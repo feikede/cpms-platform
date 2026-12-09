@@ -1,0 +1,37 @@
+# Eine PostgreSQL-Instanz fuer alle Services (Datenbanken cpms, quotes, tax_ledger, cexe).
+# Kein Host-Port: nur im externen Netz cpms-net erreichbar.
+# Passwoerter liegen als Dateien in ./secrets/ (siehe secrets/README im docs/betrieb.md), nie im Git.
+services:
+  postgres:
+    image: postgres:18
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_pw
+    secrets: [pg_superuser_pw, quotes_writer_pw, cpms_app_pw, cpms_recal_pw, tax_ledger_app_pw,
+              quotes_api_pw, csig_app_pw, cexe_app_pw]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      retries: 5
+    networks: [cpms-net]
+
+volumes:
+  pgdata:
+
+secrets:
+  pg_superuser_pw:   { file: ./secrets/pg_superuser_pw }
+  quotes_writer_pw:  { file: ./secrets/quotes_writer_pw }
+  cpms_app_pw:       { file: ./secrets/cpms_app_pw }
+  cpms_recal_pw:     { file: ./secrets/cpms_recal_pw }
+  tax_ledger_app_pw: { file: ./secrets/tax_ledger_app_pw }
+  quotes_api_pw:     { file: ./secrets/quotes_api_pw }
+  csig_app_pw:       { file: ./secrets/csig_app_pw }
+  cexe_app_pw:       { file: ./secrets/cexe_app_pw }
+
+networks:
+  cpms-net:
+    external: true

@@ -1,0 +1,4 @@
+# supercronic-Format. flock verhindert Doppellaeufe; fetch nimmt zusaetzlich ein Advisory-Lock.
+* * * * *     flock -n /tmp/fetch.lock    fetch-quotes
+7 * * * *     flock -n /tmp/backfill.lock backfill-gaps --hours 24
+15 3 */2 * *  flock -n /tmp/recal.lock    recalibrate

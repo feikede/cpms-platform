@@ -1,0 +1,45 @@
+# Entwicklungs-Projekt fuer das ganze Monorepo (PyCharm, pytest, ruff).
+# Die Services haben je ein eigenes pyproject.toml fuer ihr Docker-Image.
+[project]
+name = "cpms-platform-dev"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "sqlalchemy>=2.0",
+  "psycopg[binary]>=3.2",
+  "httpx>=0.27",
+  "pydantic>=2.7",
+  "pyyaml>=6.0",
+  "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = [
+  "libs/common/src",
+  "services/quotes_job/src",
+  "services/quotes_api/src",
+  "services/cexe/src",
+  "services/csig/src",
+  "services/cpms/src",
+  "services/tax_ledger/src",
+  "services/tax_ledger_ui/src",
+]
+testpaths = [
+  "libs/common/tests",
+  "services/quotes_job/tests",
+  "services/quotes_api/tests",
+  "services/cexe/tests",
+  "services/csig/tests",
+  "services/cpms/tests",
+  "services/tax_ledger/tests",
+  "services/tax_ledger_ui/tests",
+  "tests",
+]
+addopts = "-q"
+markers = ["db: braucht PostgreSQL (TEST_PG_URL)", "e2e: Gesamttest"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"

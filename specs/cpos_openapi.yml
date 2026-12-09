@@ -1,0 +1,1413 @@
+openapi: 3.0.3
+info:
+  title: CPOS - Crypto Position System
+  description: |
+    Positionsfuehrungs- und Risikoschicht zwischen der Signal-Engine CSIG und
+    der Ausfuehrungsschicht CEXE.
+
+    **Die API enthaelt keine Handelslogik.** Sie validiert eingehende Signale,
+    schreibt sie als PENDING in die Datenbank und antwortet sofort mit 202.
+    Die fachliche Entscheidung faellt Sekunden spaeter im Worker und ist ueber
+    `GET /v1/signals/{signal_id}` abrufbar. Damit wird CSIG nie durch eine
+    langsame Boersenantwort blockiert.
+
+    **Betraege und Mengen sind Strings, keine Zahlen.** Ein JSON-Float wuerde
+    durch IEEE-754 gerundet; bei Coin-Mengen mit 18 Nachkommastellen ist das
+    nicht hinnehmbar. Alle Zeitstempel sind ISO-8601 in UTC mit Z-Suffix.
+
+    **Authentifizierung ist bewusst nicht implementiert.** Die API ist
+    ausschliesslich im internen Docker-Netz und ueber NGINX auf
+    vertrauenswuerdige Quell-IPs eingeschraenkt erreichbar. NGINX begrenzt
+    `/v1/signals` zusaetzlich auf 30 Anfragen pro Minute.
+
+    Vollstaendige Beschreibung: CPOS_Entwicklerspezifikation.md, Abschnitt 9.
+  version: 1.0.0
+  license:
+    name: proprietaer
+
+servers:
+  - url: http://localhost:8080
+    description: ueber NGINX (Standardveroeffentlichung)
+  - url: http://cpos-api:8098
+    description: direkt im Docker-Netz
+  - url: http://localhost:8098
+    description: lokale Entwicklung
+
+tags:
+  - name: Signale
+    description: Annahme und Nachverfolgung von Handelssignalen aus CSIG
+  - name: Zustand
+    description: Portfolio, Positionen, Orders, NAV
+  - name: Steuerung
+    description: Eingriffe im laufenden Betrieb
+  - name: Betrieb
+    description: Health, Readiness, Konfiguration, Metriken, Alerts
+
+paths:
+  # ======================================================================
+  # Signale
+  # ======================================================================
+  /v1/signals:
+    post:
+      tags: [Signale]
+      summary: Signal entgegennehmen
+      description: |
+        Einzige Schnittstelle, ueber die CSIG Signale liefert.
+
+        Die Antwort 202 bedeutet ausschliesslich "angenommen und
+        gespeichert", nicht "gehandelt". Ob das Signal zu einer Order
+        gefuehrt hat, steht anschliessend in `GET /v1/signals/{signal_id}`.
+
+        Die `signal_id` ist der Idempotenzschluessel. Sie muss je Signal
+        eindeutig, bei Wiederholung desselben Signals aber **stabil** sein -
+        CSIG ist zustandslos und feuert dieselbe Divergenz in jedem Zyklus
+        erneut. Empfohlen ist ein deterministischer Schluessel aus Symbol,
+        Basket und Bar-Schlusszeit statt einer frischen UUID.
+      operationId: postSignal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignalRequest'
+            examples:
+              long_signal:
+                summary: LONG mit vollstaendigen Angaben
+                value:
+                  signal_id: "9f1c4e5a-2b77-4a11-93de-0b1f5c3d2a01"
+                  signal_ts: "2026-08-15T10:15:00Z"
+                  symbol: "ETH"
+                  side: "LONG"
+                  strategy: "statarb_zscore"
+                  basket_id: "ETH_LOO_k7_15m"
+                  peers: ["SOL", "AVAX", "LINK", "UNI", "LTC", "DOGE"]
+                  validation: "CONFIRM"
+                  ttl_sec: 300
+                  metrics:
+                    zscore: -2.74
+                    half_life_bars: 9
+                    adf_stat: -3.81
+                    hedge_ratio: 1.032
+                    bar_minutes: 15
+                  notes: "Peer divergence, BTC-residualisiert"
+              short_signal:
+                summary: SHORT - loest den Bestand auf, eroeffnet nie short
+                value:
+                  signal_id: "3b7d9c11-5e42-4aa9-91ce-77f0a2b6c4d5"
+                  signal_ts: "2026-08-15T12:45:00Z"
+                  symbol: "ETH"
+                  side: "SHORT"
+                  basket_id: "ETH_LOO_k7_15m"
+                  validation: "CONFIRM"
+              minimal:
+                summary: nur Pflichtfelder
+                value:
+                  signal_id: "b1e5f0c2-9a34-4f77-8d21-6c0e3a1b7f94"
+                  signal_ts: "2026-08-15T10:15:00Z"
+                  symbol: "SOL"
+                  side: "LONG"
+      responses:
+        '202':
+          description: Signal angenommen und als PENDING gespeichert
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  signal_id: { type: string }
+                  status: { type: string, enum: [PENDING] }
+                  queued_at: { type: string, format: date-time }
+              example:
+                signal_id: "9f1c4e5a-2b77-4a11-93de-0b1f5c3d2a01"
+                status: "PENDING"
+                queued_at: "2026-08-15T10:15:02Z"
+        '200':
+          description: |
+            `signal_id` bereits bekannt. Es wird keine zweite Verarbeitung
+            ausgeloest; die urspruengliche Entscheidung wird mitgeliefert.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  signal_id: { type: string }
+                  status: { type: string, enum: [DUPLICATE] }
+                  original_status:
+                    type: string
+                    enum: [PENDING, ACCEPTED, REJECTED, NOOP]
+                  original_reason_code:
+                    type: string
+                    nullable: true
+              example:
+                signal_id: "9f1c4e5a-2b77-4a11-93de-0b1f5c3d2a01"
+                status: "DUPLICATE"
+                original_status: "ACCEPTED"
+                original_reason_code: null
+        '400':
+          $ref: '#/components/responses/SchemaFehler'
+        '413':
+          description: Request-Body groesser als API_MAX_BODY_BYTES
+
+    get:
+      tags: [Signale]
+      summary: Signale mit Entscheidung und Ablehnungsgrund
+      description: |
+        Wichtigstes Diagnosewerkzeug im Betrieb. Haeuft sich ein bestimmter
+        `reason_code`, ist das in aller Regel ein Hinweis auf einen falsch
+        gesetzten Parameter und nicht auf ein Marktphaenomen.
+      operationId: getSignals
+      parameters:
+        - $ref: '#/components/parameters/Since'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [PENDING, ACCEPTED, REJECTED, NOOP, DUPLICATE]
+        - name: symbol
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Bis zu 500 Signale, absteigend nach Eingang
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  signals:
+                    type: array
+                    items: { $ref: '#/components/schemas/SignalRecord' }
+        '400':
+          $ref: '#/components/responses/SchemaFehler'
+
+  /v1/signals/{signal_id}:
+    get:
+      tags: [Signale]
+      summary: Einzelsignal
+      operationId: getSignal
+      parameters:
+        - name: signal_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Signal inklusive Rohdaten
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignalRecord' }
+        '404':
+          $ref: '#/components/responses/NichtGefunden'
+
+  # ======================================================================
+  # Zustand
+  # ======================================================================
+  /v1/state:
+    get:
+      tags: [Zustand]
+      summary: Aggregierter Systemzustand
+      description: |
+        Ein Aufruf fuer den Ueberblick: Risikozustand, NAV, Risikobudget,
+        offene Positionen je Basket, aktive Sperrfristen, gestoerte Feeds.
+      operationId: getState
+      responses:
+        '200':
+          description: Zustand
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemState' }
+
+  /v1/positions:
+    get:
+      tags: [Zustand]
+      summary: Positionen
+      description: Ohne `state` werden die offenen Positionen geliefert.
+      operationId: getPositions
+      parameters:
+        - name: state
+          in: query
+          description: |
+            Ohne Angabe: alle nicht abgeschlossenen Positionen
+            (ENTRY_PENDING, OPEN, EXIT_PENDING).
+          schema:
+            type: string
+            enum: [ENTRY_PENDING, OPEN, EXIT_PENDING, CLOSED, CANCELLED, ERROR]
+        - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: Positionen
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  positions:
+                    type: array
+                    items: { $ref: '#/components/schemas/Position' }
+        '400':
+          $ref: '#/components/responses/SchemaFehler'
+
+  /v1/positions/{symbol}:
+    get:
+      tags: [Zustand]
+      summary: Position mit Ereignis- und Orderhistorie
+      description: |
+        Liefert die offene Position; existiert keine, wird die zuletzt
+        geschlossene zurueckgegeben.
+      operationId: getPosition
+      parameters:
+        - $ref: '#/components/parameters/Symbol'
+      responses:
+        '200':
+          description: Position inklusive `events` und `orders`
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Position'
+                  - type: object
+                    properties:
+                      events:
+                        type: array
+                        items: { $ref: '#/components/schemas/PositionEvent' }
+                      orders:
+                        type: array
+                        items: { $ref: '#/components/schemas/Order' }
+        '404':
+          $ref: '#/components/responses/NichtGefunden'
+
+  /v1/position/{id}:
+    get:
+      tags: [Zustand]
+      summary: Position anhand ihrer ID mit vollstaendiger Historie
+      description: |
+        Liefert unabhaengig vom Positionszustand alle gespeicherten
+        Positionsdaten sowie die Kennzahlen des Symbol-Endpunkts.
+        `events` enthaelt alle PositionEvents ohne Limit, absteigend nach
+        Zeitstempel; `orders` enthaelt alle zugehoerigen Orders nach ID.
+      operationId: getPositionById
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID der Position.
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Vollstaendige Position inklusive `events` und `orders`
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Position'
+                  - type: object
+                    properties:
+                      entry_fees: { $ref: '#/components/schemas/Betrag' }
+                      exit_fees: { $ref: '#/components/schemas/Betrag' }
+                      sigma_updated_at: { type: string, format: date-time, nullable: true }
+                      created_at: { type: string, format: date-time }
+                      updated_at: { type: string, format: date-time }
+                      events:
+                        type: array
+                        items: { $ref: '#/components/schemas/PositionEvent' }
+                      orders:
+                        type: array
+                        items: { $ref: '#/components/schemas/Order' }
+        '404':
+          $ref: '#/components/responses/NichtGefunden'
+
+  /v1/trades/retro:
+    get:
+      tags: [Zustand]
+      summary: Gebuendelter Export abgeschlossener Trades fuer KI-Retrospektiven
+      operationId: getTradeRetro
+      description: |
+        Eine Antwort mit allen CLOSED-Positionen, deren letzter positiver SELL-Fill
+        in den gewaehlten Kalendertagen liegt. Start- und Endtag sind einschliesslich.
+        Ohne Datumsangaben gelten heute und die sechs vorherigen Tage in UTC.
+        Enthaelt die vollstaendige Ausfuehrungshistorie (auch ausserhalb des Zeitraums),
+        Entry- und akzeptierte Aktionssignale mit allen Metriken, Netto-PNL nach Gebuehren,
+        Rendite, Haltedauer und historische Handelskonfiguration vor dem Einstieg.
+        Kein stilles Zeilenlimit. Synthetische Fills koennen Buchungszeiten verwenden.
+        Geldbetraege sind Dezimalstrings. Optionale Events koennen die Antwort vergroessern.
+      parameters:
+        - name: start_date
+          in: query
+          schema: {type: string, format: date}
+          description: Erster Close-Tag; ohne Angabe end_date minus days plus 1.
+        - name: end_date
+          in: query
+          schema: {type: string, format: date}
+          description: Letzter Close-Tag; Standard heute in timezone.
+        - name: days
+          in: query
+          schema: {type: integer, minimum: 1, default: 7}
+          description: Anzahl Kalendertage, wenn start_date fehlt.
+        - name: timezone
+          in: query
+          schema: {type: string, default: UTC, example: Europe/Berlin}
+          description: IANA-Zeitzone der Datumsgrenzen.
+        - name: symbol
+          in: query
+          schema: {type: string, example: ETH}
+        - name: include_events
+          in: query
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Vollstaendiger Trade-Export; leere trades-Liste wenn keine Trades passen.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schema_version, generated_at, quote_currency, period, summary, trades, definitions]
+                properties:
+                  schema_version: {type: string, enum: [cpos.trade-retro.v1]}
+                  generated_at: {type: string, format: date-time}
+                  quote_currency: {type: string}
+                  symbol_filter: {type: string, nullable: true}
+                  period:
+                    type: object
+                    properties:
+                      start_date: {type: string, format: date}
+                      end_date: {type: string, format: date}
+                      timezone: {type: string}
+                      start_inclusive: {type: string, format: date-time}
+                      end_exclusive: {type: string, format: date-time}
+                      selection: {type: string}
+                  summary: {type: object, additionalProperties: true}
+                  definitions: {type: object, additionalProperties: {type: string}}
+                  trades:
+                    type: array
+                    items:
+                      type: object
+                      required: [position_id, symbol, close_sell_at, entry_features, performance, orders, action_signals, data_warnings]
+                      properties:
+                        position_id: {type: integer, format: int64}
+                        symbol: {type: string}
+                        close_sell_at: {type: string, format: date-time}
+                        entry_features: {type: object, additionalProperties: true}
+                        entry_signal: {type: object, nullable: true, additionalProperties: true}
+                        performance:
+                          type: object
+                          properties:
+                            net_pnl: {type: string, nullable: true}
+                            return_pct: {type: string, nullable: true}
+                            net_r_multiple: {type: string, nullable: true}
+                            holding_minutes: {type: number, nullable: true}
+                          additionalProperties: true
+                        orders: {type: array, items: {type: object, additionalProperties: true}}
+                        action_signals: {type: array, items: {type: object, additionalProperties: true}}
+                        events: {type: array, items: {type: object, additionalProperties: true}}
+                        data_warnings: {type: array, items: {type: string}}
+                      additionalProperties: true
+        '400':
+          description: Ungueltige Datumsgrenzen, Zeitzone oder Optionen.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/orders:
+    get:
+      tags: [Zustand]
+      summary: Orders
+      operationId: getOrders
+      parameters:
+        - $ref: '#/components/parameters/Since'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [NEW, SUBMITTED, PARTIALLY_FILLED, FILLED, CANCELLED, REJECTED, EXPIRED, UNKNOWN]
+      responses:
+        '200':
+          description: Bis zu 500 Orders
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orders:
+                    type: array
+                    items: { $ref: '#/components/schemas/Order' }
+        '400':
+          $ref: '#/components/responses/SchemaFehler'
+
+  /v1/nav:
+    get:
+      tags: [Zustand]
+      summary: Aktueller NAV mit Aufschluesselung
+      description: |
+        Bewertung konservativ zum Bid, also zum Liquidationspreis einer
+        Long-Position - nicht zum Mid oder Last.
+      operationId: getNav
+      responses:
+        '200':
+          description: NAV
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  as_of: { type: string, format: date-time }
+                  nav: { $ref: '#/components/schemas/Betrag' }
+                  usdc_free: { $ref: '#/components/schemas/Betrag' }
+                  crypto_value: { $ref: '#/components/schemas/Betrag' }
+                  risk_used: { $ref: '#/components/schemas/Betrag' }
+                  breakdown:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        qty: { $ref: '#/components/schemas/Betrag' }
+                        bid: { $ref: '#/components/schemas/Betrag' }
+                        notional: { $ref: '#/components/schemas/Betrag' }
+              example:
+                as_of: "2026-08-15T10:20:03Z"
+                nav: "104832.11"
+                usdc_free: "38210.44"
+                crypto_value: "66621.67"
+                risk_used: "3120.55"
+                breakdown:
+                  ETH: { qty: "3.412", bid: "3105.10", notional: "10594.60" }
+
+  /v1/nav/history:
+    get:
+      tags: [Zustand]
+      summary: NAV-Zeitreihe
+      description: Ohne `since` werden die letzten 30 Tage geliefert.
+      operationId: getNavHistory
+      parameters:
+        - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: Zeitreihe aus nav_snapshots
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  snapshots:
+                    type: array
+                    items: { $ref: '#/components/schemas/NavSnapshot' }
+        '400':
+          $ref: '#/components/responses/SchemaFehler'
+
+  # ======================================================================
+  # Steuerung
+  # ======================================================================
+  /v1/control/pause:
+    post:
+      tags: [Steuerung]
+      summary: Neueinstiege sperren
+      description: |
+        Setzt den Risikozustand auf PAUSED. Bestandsaufloesung und
+        Stop-Auswertung laufen unveraendert weiter - es gibt keinen Zustand,
+        in dem CPOS eine offene Position unbewacht laesst.
+      operationId: controlPause
+      responses:
+        '200':
+          description: Zustand gesetzt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  risk_state: { type: string, example: PAUSED }
+
+  /v1/control/resume:
+    post:
+      tags: [Steuerung]
+      summary: Betrieb fortsetzen
+      description: |
+        Setzt den Zustand auf ACTIVE und leert Sperrfristen sowie den
+        Zaehler aufeinanderfolgender Stops.
+
+        Aus dem Zustand HALT_ALL (Drawdown-Grenze ueberschritten) ist ein
+        Fortsetzen nur mit `reset_halt: true` moeglich. Das ist Absicht: der
+        Zeitpunkt des groessten Verlusts der Systemhistorie ist genau der
+        Zeitpunkt, an dem eine automatische Fortsetzung am wenigsten
+        angebracht ist.
+      operationId: controlResume
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reset_halt:
+                  type: boolean
+                  default: false
+                  description: Erforderlich, um HALT_ALL aufzuheben.
+      responses:
+        '200':
+          description: Zustand ACTIVE
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  risk_state: { type: string, example: ACTIVE }
+        '409':
+          description: HALT_ALL aktiv und `reset_halt` nicht gesetzt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /v1/control/flatten:
+    post:
+      tags: [Steuerung]
+      summary: Alle Positionen aufloesen
+      description: |
+        Legt einen Steuerbefehl fuer den Worker ab und setzt den Zustand auf
+        PAUSED. Die API loest selbst keine Orders aus - saemtliche
+        Handelslogik bleibt im Singleton-Worker. Die Ausfuehrung erfolgt im
+        naechsten Tick.
+      operationId: controlFlattenAll
+      responses:
+        '202':
+          description: Befehl eingereiht
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlCommandAck' }
+
+  /v1/control/flatten/{symbol}:
+    post:
+      tags: [Steuerung]
+      summary: Eine Position aufloesen
+      description: Wie flatten, ohne den globalen Zustand zu veraendern.
+      operationId: controlFlattenSymbol
+      parameters:
+        - $ref: '#/components/parameters/Symbol'
+      responses:
+        '202':
+          description: Befehl eingereiht
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlCommandAck' }
+
+  /v1/control/reconcile:
+    post:
+      tags: [Steuerung]
+      summary: Bestandsabgleich erzwingen
+      operationId: controlReconcile
+      responses:
+        '202':
+          description: Befehl eingereiht
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlCommandAck' }
+
+  /v1/control/positions/{symbol}/stop:
+    post:
+      tags: [Steuerung]
+      summary: Stop manuell anheben
+      description: |
+        **Eine Senkung wird mit 409 abgelehnt.** Die Ratchet-Invariante gilt
+        auch fuer manuelle Eingriffe: kein Pfad im System senkt jemals einen
+        gesetzten Stop.
+      operationId: controlRaiseStop
+      parameters:
+        - $ref: '#/components/parameters/Symbol'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stop_price]
+              properties:
+                stop_price: { $ref: '#/components/schemas/Betrag' }
+            example:
+              stop_price: "3050.00"
+      responses:
+        '200':
+          description: Stop angehoben
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  symbol: { type: string }
+                  stop_price: { $ref: '#/components/schemas/Betrag' }
+                  stop_kind: { type: string, example: MANUAL }
+        '400':
+          $ref: '#/components/responses/SchemaFehler'
+        '404':
+          $ref: '#/components/responses/NichtGefunden'
+        '409':
+          description: Der Kandidat liegt nicht ueber dem bestehenden Stop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error: "Stop darf nicht gesenkt werden"
+                detail: { current_stop_price: "3038.02" }
+
+  # ======================================================================
+  # Betrieb
+  # ======================================================================
+  /v1/health:
+    get:
+      tags: [Betrieb]
+      summary: Liveness
+      description: Antwortet 200, solange der Prozess laeuft.
+      operationId: getHealth
+      responses:
+        '200':
+          description: Prozess laeuft
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: healthy }
+                  timestamp: { type: string, format: date-time }
+
+  /v1/ready:
+    get:
+      tags: [Betrieb]
+      summary: Readiness
+      description: |
+        Prueft Datenbank, ausstehende Migrationen und den Worker-Heartbeat.
+        Ein Heartbeat aelter als drei Tickintervalle gilt als Stoerung - ein
+        stehender Worker bedeutet unbewachte Positionen.
+      operationId: getReady
+      responses:
+        '200':
+          description: Bereit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+        '503':
+          description: Nicht bereit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+              example:
+                ready: false
+                problems: ["worker_heartbeat 214s alt"]
+
+  /v1/config:
+    get:
+      tags: [Betrieb]
+      summary: Effektive Konfiguration
+      description: |
+        Alle Parameter mit ihren tatsaechlich geltenden Werten. Das Passwort
+        der Datenbank ist ausgenommen. Vor jeder Parameteraenderung sichern
+        und danach gegen `config_audit.changed` pruefen.
+      operationId: getConfig
+      responses:
+        '200':
+          description: Konfiguration
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /v1/alerts:
+    get:
+      tags: [Betrieb]
+      summary: Alerts
+      operationId: getAlerts
+      parameters:
+        - $ref: '#/components/parameters/Since'
+        - name: acknowledged
+          in: query
+          schema: { type: string, enum: ["true", "false"] }
+      responses:
+        '200':
+          description: Bis zu 500 Alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  alerts:
+                    type: array
+                    items: { $ref: '#/components/schemas/Alert' }
+        '400':
+          $ref: '#/components/responses/SchemaFehler'
+
+  /v1/alerts/{alert_id}/ack:
+    post:
+      tags: [Betrieb]
+      summary: Alert quittieren
+      operationId: ackAlert
+      parameters:
+        - name: alert_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Quittiert
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: integer, format: int64 }
+                  acknowledged: { type: boolean }
+        '404':
+          $ref: '#/components/responses/NichtGefunden'
+
+  /v1/metrics:
+    get:
+      tags: [Betrieb]
+      summary: Kennzahlen im Prometheus-Textformat
+      operationId: getMetrics
+      responses:
+        '200':
+          description: |
+            Enthaelt unter anderem cpos_nav_usdc, cpos_drawdown_pct,
+            cpos_risk_used_pct, cpos_price_data_age_seconds sowie
+            cpos_signals_total nach Status und Ablehnungsgrund.
+          content:
+            text/plain:
+              schema: { type: string }
+
+components:
+  parameters:
+    Since:
+      name: since
+      in: query
+      description: ISO-8601-Zeitstempel, Z-Suffix zulaessig.
+      schema: { type: string, format: date-time }
+      example: "2026-08-15T00:00:00Z"
+
+    Symbol:
+      name: symbol
+      in: path
+      required: true
+      description: Base-Asset ohne Quote-Suffix, z. B. ETH.
+      schema: { type: string, pattern: '^[A-Za-z0-9]+$' }
+
+  responses:
+    SchemaFehler:
+      description: Schemaverletzung oder unzulaessiger Parameter
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example:
+            error: "Schemaverletzung"
+            detail: ["signal_ts ist kein gueltiger ISO-8601-Zeitstempel"]
+
+    NichtGefunden:
+      description: Objekt unbekannt
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  schemas:
+    Betrag:
+      type: string
+      description: |
+        Dezimalzahl als String, um Praezisionsverluste durch IEEE-754 in
+        JSON-Parsern zu vermeiden.
+      example: "10594.60"
+
+    ErrorResponse:
+      type: object
+      properties:
+        error: { type: string }
+        detail:
+          nullable: true
+          description: Feldliste bei Schemafehlern, sonst Kontextobjekt.
+
+    # ------------------------------------------------------------------
+    SignalRequest:
+      type: object
+      required: [signal_id, signal_ts, symbol, side]
+      properties:
+        signal_id:
+          type: string
+          description: |
+            Idempotenzschluessel. Muss bei Wiederholung desselben Signals
+            stabil bleiben, sonst greift nur die Sperrfrist als Auffangnetz.
+        signal_ts:
+          type: string
+          format: date-time
+          description: Zeitpunkt der Signalerzeugung, nicht des Versands.
+        symbol:
+          type: string
+          description: Muss im TRADING_UNIVERSE stehen. BTC ist bewusst nicht handelbar.
+        side:
+          type: string
+          enum: [LONG, SHORT]
+          description: |
+            SHORT bedeutet vollstaendige Aufloesung eines bestehenden
+            Bestands, niemals einen Leerverkauf.
+        strategy: { type: string }
+        basket_id:
+          type: string
+          description: |
+            Dringend empfohlen. Ohne diese Angabe greift die
+            Spiegelsignal-Sperre nur eingeschraenkt - und genau die
+            verhindert, dass dieselbe Dislokation als mehrere unabhaengige
+            Chancen gehandelt wird.
+        peers:
+          type: array
+          items: { type: string }
+          description: Vergleichsgruppe. Geht in die Konfliktpruefung ein.
+        validation:
+          type: string
+          enum: [CONFIRM, DOWNGRADE, VETO]
+          description: |
+            VETO fuehrt zur Ablehnung. DOWNGRADE reduziert das Zielgewicht
+            um DOWNGRADE_SIZE_FACTOR, sofern ACCEPT_DOWNGRADE gesetzt ist.
+        ttl_sec:
+          type: integer
+          description: Ueberschreibt SIGNAL_MAX_AGE_SEC, wenn kleiner.
+        metrics:
+          type: object
+          description: |
+            Wird vollstaendig persistiert. `half_life_bars` steuert den
+            Zeit-Stop der resultierenden Position.
+          properties:
+            zscore: { type: number }
+            half_life_bars: { type: number }
+            adf_stat: { type: number }
+            hedge_ratio: { type: number }
+            bar_minutes: { type: integer }
+            residual_sigma: { type: number }
+          additionalProperties: true
+        notes: { type: string }
+
+    SignalRecord:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        signal_id: { type: string }
+        received_at: { type: string, format: date-time }
+        signal_ts: { type: string, format: date-time }
+        symbol: { type: string }
+        side: { type: string, enum: [LONG, SHORT] }
+        strategy: { type: string, nullable: true }
+        basket_id: { type: string, nullable: true }
+        validation: { type: string, nullable: true }
+        status:
+          type: string
+          enum: [PENDING, ACCEPTED, REJECTED, NOOP, DUPLICATE]
+        reason_code:
+          allOf: [{ $ref: '#/components/schemas/ReasonCode' }]
+          nullable: true
+        decided_at: { type: string, format: date-time, nullable: true }
+        position_id: { type: integer, format: int64, nullable: true }
+        order_id: { type: integer, format: int64, nullable: true }
+        metrics: { type: object, nullable: true }
+
+    ReasonCode:
+      type: string
+      description: |
+        Abschliessende Liste. Jede Ablehnung traegt genau einen Code, und
+        zwar den der tatsaechlich bindenden Restriktion.
+      enum:
+        - DUPLICATE
+        - STALE_SIGNAL
+        - VETOED
+        - LOW_CONVICTION
+        - UNKNOWN_SYMBOL
+        - TRADING_DISABLED
+        - RISK_HALT
+        - PRICE_STALE
+        - FEED_DEAD
+        - SPREAD_TOO_WIDE
+        - BTC_TREND_GATE_VETO
+        - BTC_TREND_GATE_UNAVAILABLE
+        - LONG_TREND_GATE_VETO
+        - LONG_TREND_GATE_UNAVAILABLE
+        - COOLDOWN
+        - BASKET_CONFLICT
+        - MAX_POSITIONS
+        - WEIGHT_CAP
+        - RISK_BUDGET
+        - INSUFFICIENT_USDC
+        - BELOW_MIN_ORDER
+        - TARGET_REACHED
+        - NO_POSITION
+        - POSITION_BUSY
+        - EXEC_ERROR
+        - CHURN_LIMIT
+
+    # ------------------------------------------------------------------
+    Position:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        symbol: { type: string }
+        state:
+          type: string
+          enum: [ENTRY_PENDING, OPEN, EXIT_PENDING, CLOSED, CANCELLED, ERROR]
+        qty: { $ref: '#/components/schemas/Betrag' }
+        avg_entry_price:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        current_bid:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        notional:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        weight_of_nav_pct:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        weight_of_crypto_pct:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        initial_stop_price:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        stop_price:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        stop_kind:
+          type: string
+          nullable: true
+          enum: [INITIAL, BREAKEVEN, TRAILING, MANUAL]
+        high_water_price:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        r_unit:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          description: Verlustbetrag je Stueck bis zum Stop.
+        unrealized_pnl:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        unrealized_pnl_pct:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        unrealized_r:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+          description: Gewinn in Vielfachen der Risikoeinheit.
+        bars_held: { type: integer }
+        sigma_bar:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        basket_id: { type: string, nullable: true }
+        entry_signal_id: { type: string, nullable: true }
+        exit_reason:
+          type: string
+          nullable: true
+          enum: [SHORT_SIGNAL, STOP_LOSS, TRAILING_STOP, BREAKEVEN_STOP, TIME_STOP, MANUAL, FEED_DEAD, RISK_HALT]
+        realized_pnl:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        opened_at: { type: string, format: date-time, nullable: true }
+        closed_at: { type: string, format: date-time, nullable: true }
+
+    PositionEvent:
+      description: |
+        Ereignis der Positionshistorie. `event_type` bestimmt das Schema
+        von `payload`; Frontends koennen anhand dieses Felds die passende
+        Darstellung waehlen. Dezimalwerte im Payload sind Strings wie in
+        den Positionsdaten. Preise und Geldbetraege beziehen sich auf die
+        konfigurierte Quote-Waehrung (standardmaessig USDC), Mengen auf das
+        Base-Asset der Position. Neue Ereignistypen koennen hinzukommen;
+        Frontends sollten unbekannte Typen mit ihrem Roh-Payload anzeigen.
+      oneOf:
+        - $ref: '#/components/schemas/PositionOpenedEvent'
+        - $ref: '#/components/schemas/PositionToppedUpEvent'
+        - $ref: '#/components/schemas/PositionStopRaisedEvent'
+        - $ref: '#/components/schemas/PositionStopRecoveredEvent'
+        - $ref: '#/components/schemas/PositionExitTriggeredEvent'
+        - $ref: '#/components/schemas/PositionClosedEvent'
+        - $ref: '#/components/schemas/PositionReconciledEvent'
+        - $ref: '#/components/schemas/PositionEntryUnfilledEvent'
+        - $ref: '#/components/schemas/PositionEntryAbandonedEvent'
+        - $ref: '#/components/schemas/PositionPartialFillTooSmallEvent'
+      discriminator:
+        propertyName: event_type
+        mapping:
+          OPENED: '#/components/schemas/PositionOpenedEvent'
+          TOPPED_UP: '#/components/schemas/PositionToppedUpEvent'
+          STOP_RAISED: '#/components/schemas/PositionStopRaisedEvent'
+          STOP_RECOVERED: '#/components/schemas/PositionStopRecoveredEvent'
+          EXIT_TRIGGERED: '#/components/schemas/PositionExitTriggeredEvent'
+          CLOSED: '#/components/schemas/PositionClosedEvent'
+          RECONCILED: '#/components/schemas/PositionReconciledEvent'
+          ENTRY_UNFILLED: '#/components/schemas/PositionEntryUnfilledEvent'
+          ENTRY_ABANDONED: '#/components/schemas/PositionEntryAbandonedEvent'
+          PARTIAL_FILL_TOO_SMALL: '#/components/schemas/PositionPartialFillTooSmallEvent'
+
+    PositionEventBase:
+      type: object
+      required: [ts, source]
+      properties:
+        ts:
+          type: string
+          format: date-time
+          description: Zeitpunkt des Ereignisses in UTC.
+        source:
+          type: string
+          enum: [SYSTEM, MANUAL]
+          description: SYSTEM fuer Worker-Ereignisse, MANUAL fuer manuelle Stop-Anhebungen.
+
+    PositionOpenedEvent:
+      description: Einstieg ausgefuehrt und initialer Stop gesetzt.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [OPENED] }
+            payload:
+              type: object
+              required: [qty, avg_entry_price, sigma_bar, stop_price, r_unit]
+              properties:
+                qty:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Ausgefuehrte Einstiegsmenge im Base-Asset.
+                avg_entry_price:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Mengengewichteter Einstiegspreis.
+                sigma_bar:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Standardabweichung logarithmischer Renditen je Bar, dimensionslos.
+                stop_price:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Initialer Stop-Preis.
+                r_unit:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Anfaengliches Risiko je Einheit des Base-Assets in Quote-Waehrung.
+              example: { qty: "1.5", avg_entry_price: "2500", sigma_bar: "0.012", stop_price: "2400", r_unit: "100" }
+
+    PositionToppedUpEvent:
+      description: Einstiegspreis und Stop nach einer Aufstockung neu berechnet.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [TOPPED_UP] }
+            payload:
+              type: object
+              required: [avg_entry_price, stop_price, stop_raised]
+              properties:
+                avg_entry_price:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Neuer mengengewichteter Einstiegspreis.
+                stop_price:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Stop-Preis nach der Neuberechnung.
+                stop_raised:
+                  type: boolean
+                  description: Ob der Stop bei dieser Aufstockung angehoben wurde.
+              example: { avg_entry_price: "2520", stop_price: "2420", stop_raised: true }
+
+    PositionStopRaisedEvent:
+      description: Automatische oder manuelle Stop-Anhebung; bei MANUAL fehlt bid.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [STOP_RAISED] }
+            payload:
+              type: object
+              required: [from, to, kind]
+              properties:
+                from:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Bisheriger Stop-Preis.
+                to:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Neuer Stop-Preis.
+                kind:
+                  type: string
+                  enum: [INITIAL, BREAKEVEN, TRAILING, MANUAL]
+                  description: Stop-Art nach der Anhebung.
+                bid:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Bid zum Auswertungszeitpunkt; nur bei automatischer Anhebung vorhanden.
+              example: { from: "2400", to: "2510", kind: "BREAKEVEN", bid: "2620" }
+
+    PositionStopRecoveredEvent:
+      description: Fehlender Stop beim Worker-Neustart wiederhergestellt.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [STOP_RECOVERED] }
+            payload:
+              type: object
+              required: [stop_price]
+              properties:
+                stop_price:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Wiederhergestellter Stop-Preis.
+              example: { stop_price: "2400" }
+
+    PositionExitReason:
+      type: string
+      description: Fachlicher Grund fuer die Aufloesung der Position.
+      enum: [SHORT_SIGNAL, STOP_LOSS, TRAILING_STOP, BREAKEVEN_STOP, TIME_STOP, MANUAL, FEED_DEAD, RISK_HALT]
+
+    PositionExitTriggeredEvent:
+      description: Position zum Ausstieg markiert; bestaetigt noch keinen Verkauf.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [EXIT_TRIGGERED] }
+            payload:
+              type: object
+              required: [exit_reason, qty]
+              properties:
+                exit_reason: { $ref: '#/components/schemas/PositionExitReason' }
+                qty:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Zum Ausstieg vorgesehene Restmenge im Base-Asset.
+              example: { exit_reason: "TRAILING_STOP", qty: "1.5" }
+
+    PositionClosedEvent:
+      description: Position geschlossen; ein Restbestand unter der Dust-Schwelle ist moeglich.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [CLOSED] }
+            payload:
+              type: object
+              required: [exit_reason, realized_pnl]
+              properties:
+                exit_reason: { $ref: '#/components/schemas/PositionExitReason' }
+                realized_pnl:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  nullable: true
+                  description: Realisierter Gewinn oder Verlust nach Gebuehren in Quote-Waehrung; null falls nicht verfuegbar.
+              example: { exit_reason: "TRAILING_STOP", realized_pnl: "123.45" }
+
+    PositionReconciledEvent:
+      description: Mengenabweichung innerhalb der Toleranz an den Boersenbestand angepasst.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [RECONCILED] }
+            payload:
+              type: object
+              required: [db_qty, exchange_qty, drift_pct]
+              properties:
+                db_qty:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Menge in der Datenbank vor der Korrektur.
+                exchange_qty:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Boersenbestand im Base-Asset, als neue Positionsmenge uebernommen.
+                drift_pct:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Absolute Mengendifferenz geteilt durch die groessere Menge, mal 100 (Prozent).
+              example: { db_qty: "1.5", exchange_qty: "1.499", drift_pct: "0.066666666666666667" }
+
+    PositionEntryUnfilledEvent:
+      description: Einstieg ohne Ausfuehrung beendet, keine offene Order; Position auf CANCELLED gesetzt.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [ENTRY_UNFILLED] }
+            payload:
+              type: object
+              description: Dieses Ereignis hat keine zusaetzlichen Payload-Felder.
+              example: {}
+
+    PositionEntryAbandonedEvent:
+      description: Verwaister Einstieg ohne Bestand und offene Order nach Timeout auf CANCELLED gesetzt.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [ENTRY_ABANDONED] }
+            payload:
+              type: object
+              description: Dieses Ereignis hat keine zusaetzlichen Payload-Felder.
+              example: {}
+
+    PositionPartialFillTooSmallEvent:
+      description: Einstieg nur teilweise ausgefuehrt und zu klein zum Behalten; Ausstieg vorgesehen.
+      allOf:
+        - $ref: '#/components/schemas/PositionEventBase'
+        - type: object
+          required: [event_type, payload]
+          properties:
+            event_type: { type: string, enum: [PARTIAL_FILL_TOO_SMALL] }
+            payload:
+              type: object
+              required: [qty, notional]
+              properties:
+                qty:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Ausgefuehrte Teilmenge im Base-Asset.
+                notional:
+                  allOf: [{ $ref: '#/components/schemas/Betrag' }]
+                  description: Teilmenge mal Bid, ersatzweise Einstiegspreis, in Quote-Waehrung.
+              example: { qty: "0.001", notional: "2.50" }
+
+    Order:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        client_order_id:
+          type: string
+          description: Idempotenzschluessel gegenueber CEXE.
+        exchange_order_id: { type: string, nullable: true }
+        position_id: { type: integer, format: int64, nullable: true }
+        symbol: { type: string }
+        side: { type: string, enum: [BUY, SELL] }
+        order_type: { type: string, enum: [MARKET, LIMIT_IOC] }
+        intent:
+          type: string
+          enum: [ENTRY, TOPUP, EXIT_SIGNAL, EXIT_STOP, EXIT_MANUAL]
+        requested_quote:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        requested_base:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        limit_price:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        status:
+          type: string
+          enum: [NEW, SUBMITTED, PARTIALLY_FILLED, FILLED, CANCELLED, REJECTED, EXPIRED, UNKNOWN]
+        filled_base: { $ref: '#/components/schemas/Betrag' }
+        filled_quote: { $ref: '#/components/schemas/Betrag' }
+        avg_fill_price:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+        fees: { $ref: '#/components/schemas/Betrag' }
+        reject_reason: { type: string, nullable: true }
+        attempts: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    # ------------------------------------------------------------------
+    SystemState:
+      type: object
+      properties:
+        as_of: { type: string, format: date-time }
+        risk_state: { $ref: '#/components/schemas/RiskState' }
+        halt_reason:
+          type: string
+          nullable: true
+          description: DRAWDOWN, DAILY_LOSS, CONSECUTIVE_STOPS, NAV_NON_POSITIVE, MANUAL.
+        degraded_reason:
+          type: string
+          nullable: true
+          description: PRICE_STALE, RECONCILE_DRIFT, ORPHAN_BALANCE, PHANTOM_POSITION, CEXE_UNAVAILABLE.
+        trading_enabled: { type: boolean }
+        worker_heartbeat: { type: string, format: date-time, nullable: true }
+        price_data_age_sec:
+          type: number
+          nullable: true
+          description: |
+            Gemessen am Zeitstempel der juengsten verarbeiteten Fetch-Session,
+            nicht am Bar-Beginn.
+        nav:
+          type: object
+          properties:
+            nav: { $ref: '#/components/schemas/Betrag' }
+            usdc_free: { $ref: '#/components/schemas/Betrag' }
+            crypto_value: { $ref: '#/components/schemas/Betrag' }
+            invested_pct: { $ref: '#/components/schemas/Betrag' }
+            peak_nav: { $ref: '#/components/schemas/Betrag' }
+            drawdown_pct: { $ref: '#/components/schemas/Betrag' }
+            daily_pnl_pct: { $ref: '#/components/schemas/Betrag' }
+        risk:
+          type: object
+          properties:
+            risk_used: { $ref: '#/components/schemas/Betrag' }
+            risk_budget: { $ref: '#/components/schemas/Betrag' }
+            risk_used_pct_of_budget: { $ref: '#/components/schemas/Betrag' }
+        positions_open: { type: integer }
+        positions_by_basket:
+          type: object
+          additionalProperties: { type: integer }
+        cooldowns:
+          type: object
+          additionalProperties: { type: string, format: date-time }
+        degraded_feeds:
+          type: array
+          items: { type: string }
+        new_positions_today: { type: integer }
+        consecutive_stops: { type: integer }
+        last_reconcile: { type: string, format: date-time, nullable: true }
+        last_reconcile_drift_pct:
+          allOf: [{ $ref: '#/components/schemas/Betrag' }]
+          nullable: true
+
+    RiskState:
+      type: string
+      description: |
+        In allen Zustaenden bleiben Bestandsaufloesung und Stop-Auswertung
+        aktiv. Die Schutzmechanismen bremsen ausschliesslich den
+        Risikoaufbau.
+      enum: [ACTIVE, DEGRADED, HALT_ENTRIES, HALT_ALL, PAUSED]
+
+    NavSnapshot:
+      type: object
+      properties:
+        ts: { type: string, format: date-time }
+        usdc_free: { $ref: '#/components/schemas/Betrag' }
+        crypto_value: { $ref: '#/components/schemas/Betrag' }
+        nav: { $ref: '#/components/schemas/Betrag' }
+        invested_pct: { $ref: '#/components/schemas/Betrag' }
+        drawdown_pct: { $ref: '#/components/schemas/Betrag' }
+        risk_used: { $ref: '#/components/schemas/Betrag' }
+
+    Readiness:
+      type: object
+      properties:
+        ready: { type: boolean }
+        problems:
+          type: array
+          description: |
+            Leer bei 200. Moegliche Eintraege: fehlender oder veralteter
+            worker_heartbeat, ausstehende Migrationen, Datenbankfehler.
+          items: { type: string }
+
+    Alert:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        ts: { type: string, format: date-time }
+        severity: { type: string, enum: [INFO, WARN, ERROR, CRITICAL] }
+        code:
+          type: string
+          description: |
+            WORKER_HEARTBEAT_LOST, ORPHAN_BALANCE, PHANTOM_POSITION,
+            POSITION_ERROR, RISK_HALT_ALL, RISK_HALT_ENTRIES,
+            RECONCILE_DRIFT, CEXE_UNAVAILABLE, FEED_DEAD,
+            STOP_NOT_COMPUTABLE, ORDER_STATE_UNKNOWN, PRICE_STALE_CLEARED.
+        message: { type: string }
+        context: { type: object, nullable: true }
+        acknowledged: { type: boolean }
+
+    ControlCommandAck:
+      type: object
+      description: |
+        Der Befehl ist eingereiht, nicht ausgefuehrt. Die Ausfuehrung erfolgt
+        im naechsten Worker-Tick.
+      properties:
+        command:
+          type: string
+          enum: [FLATTEN_ALL, FLATTEN_SYMBOL, RECONCILE]
+        id: { type: integer, format: int64 }
+        status: { type: string, enum: [PENDING] }
+
+  securitySchemes: {}
+
+externalDocs:
+  description: Entwicklerspezifikation, Abschnitt 9
+  url: ./CPOS_Entwicklerspezifikation.md

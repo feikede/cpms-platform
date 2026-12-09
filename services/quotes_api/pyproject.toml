@@ -1,0 +1,13 @@
+[project]
+name = "quotes-api"
+version = "0.1.0"
+description = "Nur lesende Kurs-API fuer Web-Apps (kompatibel zu quotes_openapi.yml /prices)"
+requires-python = ">=3.12"
+dependencies = ["cpms-common", "fastapi>=0.115", "uvicorn[standard]>=0.30", "sqlalchemy>=2.0", "psycopg[binary]>=3.2"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

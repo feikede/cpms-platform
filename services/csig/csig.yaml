@@ -1,0 +1,11 @@
+# Signalsysteme fuer CSIG. Jedes System hat eigene Instrumentenliste und eigenes Intervall.
+systems:
+  - name: RANDOM
+    kind: random
+    enabled: true
+    interval_sec: 60
+    instruments: [BTC, ETH, SOL]
+    ttl_sec: 120
+    params:
+      p: 0.001388889     # 2/1440
+      seed: null

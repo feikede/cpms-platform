@@ -1,0 +1,14 @@
+services:
+  quotes-job:
+    build:
+      context: ../..
+      dockerfile: services/quotes_job/Dockerfile
+    image: quotes-job:${CPMS_VERSION:-dev}
+    container_name: quotes-job
+    restart: unless-stopped
+    env_file: ./quotes_job.env
+    networks: [cpms-net]
+
+networks:
+  cpms-net:
+    external: true

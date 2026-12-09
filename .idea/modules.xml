@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/cexe.iml" filepath="$PROJECT_DIR$/.idea/cexe.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/cpms.iml" filepath="$PROJECT_DIR$/.idea/cpms.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/cpms-common.iml" filepath="$PROJECT_DIR$/.idea/cpms-common.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/cpms-platform-dev.iml" filepath="$PROJECT_DIR$/.idea/cpms-platform-dev.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/csig.iml" filepath="$PROJECT_DIR$/.idea/csig.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/quotes-api.iml" filepath="$PROJECT_DIR$/.idea/quotes-api.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/quotes-job.iml" filepath="$PROJECT_DIR$/.idea/quotes-job.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/tax-ledger.iml" filepath="$PROJECT_DIR$/.idea/tax-ledger.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/tax-ledger-ui.iml" filepath="$PROJECT_DIR$/.idea/tax-ledger-ui.iml" />
+    </modules>
+  </component>
+</project>

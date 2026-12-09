@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tax_ledger – manuelle Buchungen</title>
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+<header><h1>tax_ledger</h1><span class="sub">Manuelle Buchungen und Jahresbericht</span></header>
+<main>
+  <section>
+    <h2>Bestandsbewegung erfassen</h2>
+    <p class="hint">Einzahlungen, Auszahlungen, Transfers zwischen eigenen Konten, Netzwerkgebühren, Korrekturen.</p>
+    <form id="movement">
+      <label>Art
+        <select name="movement_type">
+          <option value="FIAT_DEPOSIT">Fiat-Einzahlung (EUR)</option>
+          <option value="FIAT_WITHDRAWAL">Fiat-Auszahlung (EUR)</option>
+          <option value="CRYPTO_DEPOSIT">Krypto-Eingang (mit Anschaffungskosten)</option>
+          <option value="CRYPTO_WITHDRAWAL">Krypto-Ausgang</option>
+          <option value="INTERNAL_TRANSFER">Transfer eigener Konten</option>
+          <option value="NETWORK_FEE">Netzwerkgebühr</option>
+          <option value="STAKING_REWARD">Staking-Ertrag</option>
+          <option value="INTEREST">Zinsertrag</option>
+          <option value="REBATE">Gebührenrückvergütung</option>
+          <option value="ADJUSTMENT">Korrekturbuchung</option>
+        </select></label>
+      <label>Asset <input name="asset" required placeholder="USDC"></label>
+      <label>Menge <input name="quantity" required inputmode="decimal" placeholder="1000"></label>
+      <label>Zeitpunkt (UTC) <input name="occurred_at" type="datetime-local" required></label>
+      <label>Konto <input name="account_id" value="binance-main" required></label>
+      <label>Zielkonto (Transfer) <input name="destination"></label>
+      <label>EUR-Wert / Anschaffungskosten <input name="value_eur" inputmode="decimal"></label>
+      <label>Ursprünglicher Anschaffungszeitpunkt <input name="acquired_at" type="datetime-local"></label>
+      <label>Tx-Hash <input name="tx_hash"></label>
+      <label>Notiz <input name="note"></label>
+      <button>Buchen</button>
+    </form>
+  </section>
+  <section>
+    <h2>Manueller Handel (z. B. BNB-Nachkauf)</h2>
+    <form id="execution">
+      <label>Seite <select name="side"><option>BUY</option><option>SELL</option></select></label>
+      <label>Base-Asset <input name="base_asset" value="BNB" required></label>
+      <label>Quote-Asset <input name="quote_asset" value="USDC" required></label>
+      <label>Menge Base <input name="base_quantity" required inputmode="decimal"></label>
+      <label>Gegenwert Quote <input name="quote_quantity" required inputmode="decimal"></label>
+      <label>Gebühr-Asset <input name="fee_asset" value="BNB"></label>
+      <label>Gebühr-Menge <input name="fee_quantity" value="0" inputmode="decimal"></label>
+      <label>Trade-ID der Börse <input name="trade_id" required></label>
+      <label>Zeitpunkt (UTC) <input name="executed_at" type="datetime-local" required></label>
+      <label>Konto <input name="account_id" value="binance-main" required></label>
+      <button>Buchen</button>
+    </form>
+  </section>
+  <section>
+    <h2>Jahresbericht</h2>
+    <label>Jahr <input id="year" type="number" value="2026"></label>
+    <button id="load">Zusammenfassung laden</button>
+    <a id="export" href="#">Export (ZIP)</a>
+    <pre id="summary"></pre>
+  </section>
+  <section>
+    <h2>Letzte Bewegungen</h2>
+    <table id="movements"><thead><tr><th>Zeit</th><th>Art</th><th>Asset</th><th>Menge</th><th>Konto</th><th>EUR</th></tr></thead><tbody></tbody></table>
+  </section>
+  <div id="msg" role="status"></div>
+</main>
+<script src="static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+# CPMS: API (CPOS-kompatibel, Port 8098, Netz-Alias cpos-api) und genau EIN Worker.
+# Deploy: deploy/deploy.sh cpms <tag>  (git checkout tag, compose build, compose up -d)
+services:
+  cpms-api:
+    build:
+      context: ../..
+      dockerfile: services/cpms/Dockerfile
+    image: cpms:${CPMS_VERSION:-dev}
+    container_name: cpms-api
+    command: ["api"]
+    restart: unless-stopped
+    env_file: ./cpms.env
+    networks:
+      cpms-net:
+        aliases: [cpos-api]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8098/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  cpms-worker:
+    image: cpms:${CPMS_VERSION:-dev}
+    container_name: cpms-worker
+    command: ["worker"]
+    restart: unless-stopped
+    env_file: ./cpms.env
+    depends_on: [cpms-api]
+    networks: [cpms-net]
+    # Nie skalieren: der Worker ist der einzige Schreiber fuer Orders/Positionen.
+    deploy:
+      replicas: 1
+
+networks:
+  cpms-net:
+    external: true

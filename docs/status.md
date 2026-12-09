@@ -1,0 +1,50 @@
+# Umsetzungsstand
+
+Stand 2026-12-09 (Version 0.1.0, erste Implementierung aus der Konzeptphase).
+Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten als Stub/TODO aufgeführt.
+
+## Testlage
+
+`python -m pytest` im Repo-Root (lokales PostgreSQL nötig, siehe `docs/entwicklung.md`): alle Tests grün,
+einschließlich des Gesamttests `tests/e2e/test_random_vs_mock.py` (RANDOM gegen MOCK, 6 h simulierte Zeit
+mit Crash in ETH/SOL, Worker-Neustart, verlorene CEXE-Antworten, Abgleich und leerer Postausgang am Ende).
+Ohne PostgreSQL werden die DB-Tests übersprungen (`make test-unit`).
+
+## Implementiert
+
+| Bereich | Stand |
+| --- | --- |
+| `libs/common` | Konfiguration (`*_FILE`-Secrets), Decimal-Hilfen, UTC-Zeit, Symbole (BNB nie handelbar), Migrationsrunner mit Advisory-Lock, `QuoteReader` für die Kurs-DB, Test-Hilfen. |
+| `services/postgres` | Init-Skript: Rollen und DBs `quotes`, `cpms`, `tax_ledger`, `cexe`, Passwörter aus Docker-Secrets. |
+| `services/nginx` | Routing `/cpms/`, `/quotes/`, `/tax/api/`, `/tax/`; `/cpms/v1/signals` → 403; Rate-Limit für quotes. |
+| `services/quotes_job` | Minütlicher Abruf `bookTicker` (bid/ask), Plausibilitätsprüfung, Lückenfüller aus 1m-Klines, Erst-Backfill (`backfill-gaps --initial-days 180`), View `price_hourly`, supercronic-Crontab. |
+| `services/quotes_api` | `/prices`, `/currencies`, `/stats`, `/health` wie alte `quotes_openapi.yml`, Preis = Mid, `volume_24h` = 0, CORS. |
+| `services/cexe` | API 1.1.0, Idempotenz, `DUPLICATE_CLIENT_ORDER_ID`, MOCK (Slippage 1–5 bps, Gebühr in BNB, Bestände in DB, Fehlerinjektion), LIVE gegen Binance REST (Signatur, exchangeInfo-Filter, myTrades für Börsenzeit, Rohantworten mit SHA-256). |
+| `services/csig` | Rahmen (Intervalle, Instrumentenlisten, Timeout je System, Retry bei 5xx, deterministische `signal_id`) und System RANDOM. |
+| `services/cpms` | Komplette CPOS-API; Worker mit Risikoprüfung (Trend T, Vola S, Sizing, Gewichts- und Exposure-Grenzen, Cooldown, Drawdown/RISK_HALT, Bullenfallen-Gate), Trailing-Stops inkl. Break-even, Zeitstopp, RISK_OFF, Order-Lebenszyklus mit CEXE (Timeouts, Klärung per GET, Teilfills, Restverkauf, Dust), Abgleich gegen `/balances`, BNB-Hinweis, NAV-Snapshots, Postausgang an tax_ledger (nur LIVE). |
+| `services/tax_ledger` | Ausführungen (idempotent, MOCK → 422), manuelle Bewegungen, FIFO je Asset/Konto, § 23 EStG Haltefrist (Europe/Berlin), EUR-Bewertung über EURUSDC, Freigrenze 1.000 €, Jahreszusammenfassung, Export-ZIP (CSV/JSON). Abnahmetests AT-01…18 aus den Anforderungen als Tests. |
+| `services/tax_ledger_ui` | Einfache Web-Oberfläche für Bewegungen, manuelle Ausführungen, Bericht und Export. |
+| `deploy/` | `network.sh`, `deploy.sh` (Tag, build, up -d), `backup.sh` (pg_dump + age), Apache-Vorlage. |
+
+## Stubs und offene Punkte (TODO)
+
+| Nr. | Wo | Was fehlt |
+| --- | --- | --- |
+| 1 | `services/quotes_job/src/quotes_job/recalibrate.py` | **Rekalibrierung alle 48 h per Backtest** ist nur ein Stub (Ablauf im Docstring beschrieben). Ändert keine Parameter. Tabelle `cpms.risk_params` und Rolle `cpms_recal` existieren schon. |
+| 2 | `services/tax_ledger/.../service.py` `export_zip` | Kein `tax-report-YYYY.pdf`, keine Dateien `opening-tax-lots`, `reconciliation/*`, `evidence/*`. |
+| 3 | `services/tax_ledger/.../engine.py` | Einkünfte nach § 22 Nr. 3 EStG (z. B. Staking) werden nicht berechnet, nur Warnung. |
+| 4 | `services/cexe/src/cexe/binance.py` | **LIVE-Modus nie gegen die echte Börse getestet** (nur gegen gemockte HTTP-Antworten). Vor dem ersten Echtgeld-Lauf mit kleinem Betrag prüfen. |
+| 5 | Kursabruf | Prüfen, ob Binance das Paar **EURUSDC** tatsächlich führt (sonst Umweg über EURUSDT/USDCUSDT o. ä.). |
+| 6 | `services/quotes_job/Dockerfile` | SHA-Prüfsumme für supercronic pinnen. |
+| 7 | `services/nginx/nginx.conf` | IP-Allowlist für `/cpms/` ist ein Platzhalter (`203.0.113.10`). |
+| 8 | `deploy/backup.sh` | Ziel außerhalb des Hosts und age-Schlüssel festlegen; kein eigener Backup-Container. |
+| 9 | Alarme | Kanal offen (Fachkonzept, offene Frage 12). Alarme liegen nur in `cpms.alerts` und unter `GET /v1/alerts`. |
+| 10 | CPMS-API | Unbekannte Felder im Request werden ignoriert (wie CPOS); prüfen, ob das gewünscht ist. |
+| 11 | Fachkonzept, offene Fragen | Brutto/netto von `filled_base` bei Binance, Grundbestand im Konto, Parameterwerte (Startwerte aus dem Risikokonzept). |
+| 12 | Anmeldung | Basic-Auth für `/tax/` und `/cpms/v1/control/` steht in `deploy/apache/cpms.conf`; htpasswd-Datei auf dem Host anlegen und Vorlage in den VirtualHost einbinden. |
+
+## Nächste sinnvolle Schritte
+
+1. Lokal oder auf dem Server: Netz, Postgres, quotes_job (Backfill), CEXE im MOCK, CPMS, CSIG starten und RANDOM gegen MOCK einige Tage laufen lassen.
+2. Rekalibrierung (Stub 1) implementieren.
+3. CEXE LIVE mit Kleinstbetrag gegen Binance prüfen (Stub 4, 5).
