@@ -7,5 +7,5 @@ systems:
     instruments: [BTC, ETH, SOL, AVAX, UNI, HYPE, LINK, DOGE, LTC]
     ttl_sec: 120
     params:
-      p: 0.001388889     # 2/1440
+      p: 0.008     # 1/120
       seed: null

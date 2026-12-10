@@ -1,6 +1,6 @@
 # Routing je Pfad. Der Apache des Hosts macht TLS und Anmeldung (/tax/, /cpms/v1/control/).
 # Upstreams werden zur Laufzeit aufgeloest, damit NGINX auch startet, wenn ein Service gerade fehlt.
-resolver 127.0.0.11 valid=10s ipv6=off;
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
 
 # Echte Client-IP aus dem Header des Apache, sonst sieht NGINX nur 127.0.0.1/Docker-Gateway
 set_real_ip_from 172.16.0.0/12;
@@ -9,17 +9,23 @@ real_ip_header   X-Forwarded-For;
 
 limit_req_zone $binary_remote_addr zone=quotes:1m rate=10r/s;
 
+# Signale kommen nur intern von CSIG (direkt an cpos-api:8098), nie von aussen
+map "$request_method:$uri" $block_signal_write {
+  default                  0;
+  "~^POST:/cpms/v1/signals$" 1;
+}
+
+
 server {
   listen 8088;
   client_max_body_size 64k;
 
   location = /nginx-health { return 200 "ok\n"; }
 
-  # Signale kommen nur intern von CSIG (direkt an cpos-api:8098), nie von aussen
-  location = /cpms/v1/signals { return 403; }
-
   location /cpms/ {
-    allow 127.0.0.1;
+    if ($block_signal_write) { return 403; }
+    allow 127.0.0.0/8;
+    allow 192.168.0.0/16;   # Dev: Podman-Gateway auf dem Mac
     allow 203.0.113.10;   # TODO Platzhalter: IP des Dashboard-Rechners
     deny  all;
     set $cpms http://cpos-api:8098;

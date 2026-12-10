@@ -15,7 +15,9 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from fastapi.middleware.cors import CORSMiddleware
 
+from cpms_common.config import env_list
 from cpms_common.db import make_engine
 from cpms_common.decimals import fmt
 from cpms_common.migrate import apply_migrations, find_migrations_dir
@@ -70,6 +72,11 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, q
     if migrate:
         apply_migrations(engine, find_migrations_dir(__file__))
     app = FastAPI(title="CPMS (CPOS-API)", version="1.0.0")
+    origins = env_list("CPMS_CORS_ORIGINS", "")
+    if origins:
+        app.add_middleware(CORSMiddleware, allow_origins=origins,
+                           allow_methods=["GET", "POST", "PUT", "DELETE"],
+                           allow_headers=["*"])
 
     @app.middleware("http")
     async def body_limit(request: Request, call_next):

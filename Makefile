@@ -22,5 +22,11 @@ up:
 down:
 	docker compose -f services/$(SERVICE)/compose.yml down
 
+build:
+	docker compose -f services/$(SERVICE)/compose.yml build
+
+recreate:
+	docker compose -f services/$(SERVICE)/compose.yml up -d --force-recreate
+
 logs:
 	docker compose -f services/$(SERVICE)/compose.yml logs -f --tail=200
