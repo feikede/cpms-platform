@@ -1,6 +1,6 @@
 # Umsetzungsstand
 
-Stand 2026-12-09 (Version 0.1.0, erste Implementierung aus der Konzeptphase).
+Stand 2026-12-11 (Version 0.1.1; 0.1.0 war die erste Implementierung aus der Konzeptphase).
 Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten als Stub/TODO aufgeführt.
 
 ## Testlage
@@ -9,6 +9,20 @@ Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten
 einschließlich des Gesamttests `tests/e2e/test_random_vs_mock.py` (RANDOM gegen MOCK, 6 h simulierte Zeit
 mit Crash in ETH/SOL, Worker-Neustart, verlorene CEXE-Antworten, Abgleich und leerer Postausgang am Ende).
 Ohne PostgreSQL werden die DB-Tests übersprungen (`make test-unit`).
+
+## Änderungen 0.1.1 (2026-12-11)
+
+Fehlerkorrektur Einheiten (Migration `services/cpms/migrations/002_risk_units.sql`, rechnet Altdaten um):
+
+- `r_unit` ist jetzt das Risiko **je Stück** in USDC (E − Anfangsstop), wie in der CPOS-API beschrieben.
+  Bisher stand dort das Gesamtrisiko der Position (Menge × (E − Stop), meist 10–25 USDC). Das Gesamtrisiko
+  steht neu in `r_usdc` und ist die Basis für `net_r_multiple`; `unrealized_r` = (bid − E) / r_unit.
+- `sigma_bar` ist jetzt die Volatilität **je 1-Minuten-Bar** (σ_eff / √60 = S / √720), dimensionslos.
+  Bisher stand dort S (Bewegung über 12 h). S beim Einstieg steht neu in `s_entry`.
+- Anfangsstop: zugeschlagener Dust (Einstand 0) senkte den Einstand E und damit den Stop. E wird jetzt nur
+  aus der gekauften Menge berechnet.
+- Rechenweg Stop/Größe (d_init, S = σ_h·√12) war korrekt; der Anfangsstop liegt immer zwischen 1,5 % und 8 %.
+- Test `test_tax_outbox` hing an einem festen Datum und ist jetzt uhrunabhängig.
 
 ## Implementiert
 

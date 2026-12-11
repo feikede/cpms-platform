@@ -169,7 +169,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, q
             "initial_stop_price": d(r.initial_stop_price), "stop_price": d(r.stop_price), "stop_kind": r.stop_kind,
             "high_water_price": d(r.high_water_price), "r_unit": d(r_unit), "unrealized_pnl": d(upnl),
             "unrealized_pnl_pct": d(upnl / (e * qty) * 100) if upnl is not None and e and qty else None,
-            "unrealized_r": d(upnl / r_unit) if upnl is not None and r_unit else None,
+            "unrealized_r": d((bid - e) / r_unit) if upnl is not None and r_unit > 0 else None,
             "bars_held": held or 0, "sigma_bar": d(r.sigma_bar), "basket_id": None,
             "entry_signal_id": r.entry_signal_id, "exit_reason": r.exit_reason, "realized_pnl": d(r.realized_pnl),
             "opened_at": iso(r.opened_at), "closed_at": iso(r.closed_at)}

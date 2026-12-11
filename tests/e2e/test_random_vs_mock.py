@@ -157,7 +157,17 @@ def test_random_against_mock(system):
         assert len(pos) >= 2
         for p in pos:
             assert p.initial_stop_price < p.avg_entry_price or p.state == "CLOSED"
-        events = {r.event_type for r in c.execute(text("SELECT DISTINCT event_type FROM position_events"))}
+        # Einheiten beim Einstieg (Fehler v0.1.0: r_unit war Gesamtrisiko, sigma_bar war S ueber 12 h)
+        opened = [r.payload for r in c.execute(text("SELECT payload FROM position_events WHERE event_type='OPENED'"))]
+        assert opened
+        for ev in opened:
+            E, stop, r_unit = Decimal(ev["avg_entry_price"]), Decimal(ev["stop_price"]), Decimal(ev["r_unit"])
+            assert abs(r_unit - (E - stop)) < Decimal("0.000001"), ev              # USDC je Stueck
+            assert Decimal("1.499") <= Decimal(ev["stop_distance_pct"]) <= Decimal("8.001"), ev
+            assert abs(Decimal(ev["r_usdc"]) - Decimal(ev["qty"]) * r_unit) < Decimal("0.0001"), ev
+            assert Decimal(ev["r_usdc"]) <= Decimal("5000") * Decimal("0.005") * Decimal("1.01"), ev  # <= 0,5 % Equity
+            assert Decimal("0.0001") < Decimal(ev["sigma_bar"]) < Decimal("0.005"), ev   # je Minute, nicht 12 h
+        events ={r.event_type for r in c.execute(text("SELECT DISTINCT event_type FROM position_events"))}
         assert {"OPENED", "STOP_RAISED", "EXIT_TRIGGERED", "CLOSED"} <= events, events
         closed = [p for p in pos if p.state == "CLOSED"]
         assert closed and all(p.exit_reason for p in closed)

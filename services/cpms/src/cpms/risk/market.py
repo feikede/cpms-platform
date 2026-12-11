@@ -14,6 +14,16 @@ from .mathd import ONE, ZERO, clamp, ln, median, sqrt, tanh
 
 Hourly = list[tuple[datetime, Decimal]]
 
+BAR_MINUTES = 1             # CPMS fuehrt Stops auf Minutenkursen: ein Bar = 1 Minute
+
+
+def sigma_per_bar(S: Decimal, p: RiskParams) -> Decimal:
+    """Rechnet S (Bewegung ueber vol_horizon_h Stunden) auf die Standardabweichung je Bar zurueck.
+
+    Wurzel-t-Regel: sigma_bar = S / sqrt(Horizont in Bars). Dimensionslos (Anteil, nicht Prozent).
+    """
+    return S / sqrt(p.vol_horizon_h * 60 // BAR_MINUTES)
+
 
 @dataclass(frozen=True)
 class VolResult:
@@ -21,6 +31,7 @@ class VolResult:
     sigma_ref: Decimal      # Median der letzten 30 Tage
     sigma_eff: Decimal      # max(sigma, floor * sigma_ref)
     S: Decimal              # sigma_eff * sqrt(12): typische Bewegung ueber 12 h
+    sigma_bar: Decimal      # sigma_eff je 1-Minuten-Bar: sigma_eff / sqrt(60) (API-Feld sigma_bar)
 
 
 def hourly_returns(closes: Hourly) -> list[Decimal]:
@@ -57,7 +68,7 @@ def compute_vol(closes: Hourly, p: RiskParams) -> VolResult | None:
     sigma = series[-1]
     ref = median(series[-p.vol_ref_days * 24:]) or sigma
     eff = max(sigma, p.vol_floor_factor * ref)
-    return VolResult(sigma, ref, eff, eff * sqrt(p.vol_horizon_h))
+    return VolResult(sigma, ref, eff, eff * sqrt(p.vol_horizon_h), eff / sqrt(60 // BAR_MINUTES))
 
 
 def ema(values: list[Decimal], span: int) -> list[Decimal]:

@@ -24,6 +24,7 @@ from cpms_common.timeutil import iso, parse_iso
 
 from .. import repo
 from ..params import RiskParams, load_params
+from ..risk.market import sigma_per_bar
 from ..settings import Settings
 from ..stops import engine as stops
 from .cexe_client import CexeClient, CexeResponse, CexeTimeout, CexeUnreachable
@@ -342,6 +343,7 @@ class OrderManager:
 
     def _finalize_entry(self, c: Connection, o, pos, now: datetime) -> None:
         qty = Decimal(pos.qty)
+        cost = Decimal(pos.cost_usdc)
         if qty <= 0:
             c.execute(text("UPDATE positions SET state='CANCELLED', closed_at=:n, updated_at=now() WHERE id=:p"),
                       {"p": pos.id, "n": now})
@@ -356,16 +358,23 @@ class OrderManager:
             qty += dq
         p = load_params(c, pos.params_version)
         T, S_now = self._market(c, o.symbol)
-        S = Decimal(pos.sigma_bar) if pos.sigma_bar is not None else S_now
+        S = Decimal(pos.s_entry) if pos.s_entry is not None else S_now
         T = T if T is not None else Decimal(0)
-        E = Decimal(pos.cost_usdc) / qty
+        # Einstand nur aus der gekauften Menge: zugeschlagener Dust hat keinen Einstand (frueher abgeschrieben)
+        # und darf E und damit den Stop nicht nach unten ziehen.
+        E = cost / (qty - dq)
         stop = stops.initial_stop(E, S, T, p)
+        r_unit = E - stop                     # Risiko je Stueck in USDC (CPOS-API: r_unit)
+        r_usdc = qty * r_unit                 # Risiko der ganzen Position in USDC (Basis fuer R-Vielfache)
+        sbar = Decimal(pos.sigma_bar) if pos.sigma_bar is not None else sigma_per_bar(S, p)
         c.execute(text("UPDATE positions SET state='OPEN', avg_entry_price=:e, initial_stop_price=:s, stop_price=:s, "
-                       "stop_kind='INITIAL', high_water_price=:h, r_unit=:r, opened_at=coalesce(opened_at,:n), "
-                       "last_entry_at=:n, updated_at=now() WHERE id=:p"),
-                  {"e": E, "s": stop, "h": o.avg_fill_price or E, "r": qty * (E - stop), "n": now, "p": pos.id})
-        repo.event(c, pos.id, "OPENED", {"qty": fmt(qty), "avg_entry_price": fmt(E), "sigma_bar": fmt(S),
-                                         "stop_price": fmt(stop), "r_unit": fmt(qty * (E - stop))})
+                       "stop_kind='INITIAL', high_water_price=:h, r_unit=:r, r_usdc=:ru, s_entry=:S, sigma_bar=:sb, "
+                       "opened_at=coalesce(opened_at,:n), last_entry_at=:n, updated_at=now() WHERE id=:p"),
+                  {"e": E, "s": stop, "h": o.avg_fill_price or E, "r": r_unit, "ru": r_usdc, "S": S, "sb": sbar,
+                   "n": now, "p": pos.id})
+        repo.event(c, pos.id, "OPENED", {"qty": fmt(qty), "avg_entry_price": fmt(E), "sigma_bar": fmt(sbar),
+                                         "stop_price": fmt(stop), "r_unit": fmt(r_unit), "r_usdc": fmt(r_usdc),
+                                         "s_12h": fmt(S), "stop_distance_pct": fmt(r_unit / E * 100)})
 
     def _finalize_topup(self, c: Connection, o, pos, now: datetime) -> None:
         if Decimal(o.filled_base) <= 0:
@@ -373,17 +382,22 @@ class OrderManager:
             return
         p = load_params(c)
         T, S = self._market(c, o.symbol)
-        S = S or Decimal(pos.sigma_bar)
+        S = S or Decimal(pos.s_entry)
         T = T if T is not None else Decimal(0)
         new_stop = stops.topup_stop(Decimal(pos.stop_price), Decimal(o.avg_fill_price), S, T, p)
-        E = Decimal(pos.cost_usdc) / Decimal(pos.qty)
+        qty = Decimal(pos.qty)
+        E = Decimal(pos.cost_usdc) / qty
         raised = new_stop > Decimal(pos.stop_price)
+        # Risiko je Stueck neu: neuer Einstand minus neuer Stop. Liegt der Stop schon ueber dem Einstand
+        # (Break-even/Trailing), bleibt die bisherige Risikoeinheit stehen.
+        r_unit = E - new_stop if E > new_stop else Decimal(pos.r_unit)
         c.execute(text("UPDATE positions SET avg_entry_price=:e, stop_price=:s, stop_kind=CASE WHEN :r THEN 'INITIAL' "
-                       "ELSE stop_kind END, last_entry_at=:n, params_version=:v, sigma_bar=:sb, updated_at=now() "
-                       "WHERE id=:p"),
-                  {"e": E, "s": new_stop, "r": raised, "n": now, "v": p.version, "sb": S, "p": pos.id})
+                       "ELSE stop_kind END, last_entry_at=:n, params_version=:v, s_entry=:S, sigma_bar=:sb, "
+                       "r_unit=:ru, r_usdc=:rq, updated_at=now() WHERE id=:p"),
+                  {"e": E, "s": new_stop, "r": raised, "n": now, "v": p.version, "S": S, "sb": sigma_per_bar(S, p),
+                   "ru": r_unit, "rq": qty * r_unit, "p": pos.id})
         repo.event(c, pos.id, "TOPPED_UP", {"avg_entry_price": fmt(E), "stop_price": fmt(new_stop),
-                                            "stop_raised": raised})
+                                            "stop_raised": raised, "r_unit": fmt(r_unit)})
 
     def _finalize_exit(self, c: Connection, o, pos, now: datetime) -> None:
         if o.status == "REJECTED":

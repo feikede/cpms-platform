@@ -60,7 +60,8 @@ def test_live_enqueue_idempotent_and_dispatch(eng):
 
     http = httpx.Client(base_url="http://tax", transport=httpx.MockTransport(handler))
     cexe = SimpleNamespace(raw=lambda coid: SimpleNamespace(status_code=404, body={}))
-    later = datetime.now(timezone.utc) + timedelta(minutes=1)   # next_attempt_at ist DB-now()
-    assert dispatch(eng, http, cexe, later) == 1
+    # Outbox-Eintraege sind ab DB-now() faellig: mit der echten Uhr versenden, nicht mit dem festen TS
+    now = datetime.now(timezone.utc) + timedelta(seconds=1)
+    assert dispatch(eng, http, cexe, now) == 1
     assert len(seen) == 1 and b'"trade_id":"555"' in seen[0].content.replace(b" ", b"")
-    assert dispatch(eng, http, cexe, later) == 0
+    assert dispatch(eng, http, cexe, now) == 0

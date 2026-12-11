@@ -151,12 +151,12 @@ class Worker:
         with self.engine.connect() as c:
             p = load_params(c)
         hours = (p.vol_ref_days + p.vol_seed_days + 2) * 24
-        sig, S = {}, {}
+        sig, S, sbar = {}, {}, {}
         for sym in sorted(set(self.symbols) | {"BTC"}):
             closes = self.quotes.hourly_closes(to_binance(sym), now, hours)
             v = mkt.compute_vol(closes, p)
             if v:
-                sig[sym], S[sym] = v.sigma_h, v.S
+                sig[sym], S[sym], sbar[sym] = v.sigma_h, v.S, v.sigma_bar
         T = None
         if "BTC" in sig:
             T = mkt.compute_trend(self.quotes.hourly_closes("BTCUSDC", now, 200), sig["BTC"], now, p)
@@ -164,7 +164,8 @@ class Worker:
             prev = repo.kv_get(c, "market", {}) or {}
             repo.kv_set(c, "market", {**prev, "hour": hour.isoformat(), "T": str(T) if T is not None else None,
                                       "label": mkt.trend_label(T), "sigma": {k: str(v) for k, v in sig.items()},
-                                      "S": {k: str(v) for k, v in S.items()}})
+                                      "S": {k: str(v) for k, v in S.items()},
+                                      "sigma_bar": {k: str(v) for k, v in sbar.items()}})
             for sym in sig:
                 c.execute(text("INSERT INTO market_state(hour, symbol, sigma_h, s, trend_t) VALUES (:h,:s,:sg,:S,:t) "
                                "ON CONFLICT (hour, symbol) DO UPDATE SET sigma_h=EXCLUDED.sigma_h, s=EXCLUDED.s, "
@@ -246,7 +247,7 @@ class Worker:
                 repo.alert(c, "ERROR", "FEED_DEAD", f"Kein frischer Kurs fuer {pos.symbol}: Stop weder bewegt noch "
                            "ausgeloest", {"symbol": pos.symbol}, dedupe_key=f"feed:{pos.symbol}")
                 return
-            S = S_map.get(pos.symbol) or (Decimal(pos.sigma_bar) if pos.sigma_bar else None)
+            S = S_map.get(pos.symbol) or (Decimal(pos.s_entry) if pos.s_entry else None)
             if S is None:
                 return
             Tv = T if T is not None else Decimal(0)
@@ -396,9 +397,10 @@ class Worker:
         limit = (q.ask * (1 + p.buy_slippage_pct)).quantize(Decimal("0.00000001"))
         with self.engine.begin() as c:
             if active is None:
-                pid = c.execute(text("INSERT INTO positions(symbol, state, entry_signal_id, params_version, sigma_bar) "
-                                     "VALUES (:s, 'ENTRY_PENDING', :sid, :v, :S) RETURNING id"),
-                                {"s": sig.symbol, "sid": sig.signal_id, "v": p.version, "S": S}).scalar()
+                pid = c.execute(text("INSERT INTO positions(symbol, state, entry_signal_id, params_version, s_entry, "
+                                     "sigma_bar) VALUES (:s, 'ENTRY_PENDING', :sid, :v, :S, :sb) RETURNING id"),
+                                {"s": sig.symbol, "sid": sig.signal_id, "v": p.version, "S": S,
+                                 "sb": mkt.sigma_per_bar(S, p)}).scalar()
                 intent = "ENTRY"
             else:
                 pid, intent = active.id, "TOPUP"

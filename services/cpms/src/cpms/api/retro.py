@@ -46,7 +46,7 @@ def trades_retro(c, now: datetime, start_date: str | None, end_date: str | None,
                                 "initial_stop_price": fmt(r.initial_stop_price)},
              "entry_signal": sig,
              "performance": {"net_pnl": fmt(pnl), "return_pct": fmt(pnl / cost * 100) if cost else None,
-                             "net_r_multiple": fmt(pnl / Decimal(r.r_unit)) if r.r_unit else None,
+                             "net_r_multiple": fmt(pnl / Decimal(r.r_usdc)) if r.r_usdc else None,
                              "holding_minutes": (r.closed_at - r.opened_at).total_seconds() / 60 if r.opened_at else None,
                              "exit_reason": r.exit_reason},
              "orders": [{k: (fmt(v) if isinstance(v, Decimal) else iso(v) if isinstance(v, datetime) else v)
@@ -65,5 +65,6 @@ def trades_retro(c, now: datetime, start_date: str | None, end_date: str | None,
             "summary": {"trades": n, "wins": wins, "win_rate_pct": fmt(Decimal(wins) / n * 100) if n else None,
                         "net_pnl": fmt(pnl_sum)},
             "definitions": {"net_pnl": "Realisierter Gewinn in USDC nach Gebuehren (BNB zum Fill-Kurs umgerechnet)",
-                            "net_r_multiple": "net_pnl / r_unit (Verlust bis Anfangsstop)"},
+                            "net_r_multiple": "net_pnl / (r_unit * Menge): Gewinn in Vielfachen des Verlusts "
+                                              "bis zum Anfangsstop in USDC"},
             "trades": trades}
