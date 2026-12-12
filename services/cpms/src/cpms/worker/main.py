@@ -26,7 +26,7 @@ from ..execution.cexe_client import CexeClient, CexeTimeout, CexeUnreachable
 from ..execution.orders import OrderManager
 from ..outbox.dispatch import dispatch
 from ..params import RiskParams, load_params
-from ..portfolio import evaluate_risk_state, peak_and_drawdown, snapshot
+from ..portfolio import evaluate_risk_state, peak_and_drawdown, position_risk, snapshot
 from ..reconcile.reconcile import reconcile
 from ..risk import market as mkt
 from ..risk.checks import LongContext, SignalView, evaluate_long
@@ -362,17 +362,20 @@ class Worker:
         asset_val = snap.by_symbol.get(sig.symbol, {}).get("value", Decimal(0))
         size_in = None
         if S is not None and T is not None and q is not None:
-            stop_dist = None
+            stop_dist, asset_risk = None, Decimal(0)
             if active is not None and active.state == "OPEN":
                 new_stop = stops.topup_stop(Decimal(active.stop_price), q.ask, S, T, p)
                 stop_dist = max(p.d_min, 1 - new_stop / q.ask)
+                # Risiko des vorhandenen Bestands bis zum (ggf. angehobenen) Stop
+                asset_risk = position_risk(Decimal(active.qty), Decimal(active.avg_entry_price), new_stop, p)
             hint = None
             if isinstance(sig.metrics, dict) and sig.metrics.get("size_hint_usdc"):
                 hint = Decimal(str(sig.metrics["size_hint_usdc"]))
             size_in = SizeInput(equity=snap.equity, T=T, S=S, usdc_free=snap.usdc_free,
                                 usdc_in_flight=snap.usdc_in_flight, asset_value=asset_val,
                                 total_exposure=snap.crypto_value, open_risk=snap.open_risk, drawdown=dd,
-                                size_hint=hint, downgrade=sig.validation == "DOWNGRADE", stop_distance=stop_dist)
+                                size_hint=hint, downgrade=sig.validation == "DOWNGRADE", stop_distance=stop_dist,
+                                asset_risk=asset_risk)
         gate = self._gate_input(sig.symbol, q, now, T, S, sig_map) if q is not None and S is not None and T is not None \
             else None
         ctx = LongContext(

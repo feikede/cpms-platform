@@ -1,6 +1,6 @@
 # Umsetzungsstand
 
-Stand 2026-12-11 (Version 0.1.1; 0.1.0 war die erste Implementierung aus der Konzeptphase).
+Stand 2026-12-11 (Version 0.1.2; 0.1.0 war die erste Implementierung aus der Konzeptphase).
 Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten als Stub/TODO aufgeführt.
 
 ## Testlage
@@ -9,6 +9,16 @@ Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten
 einschließlich des Gesamttests `tests/e2e/test_random_vs_mock.py` (RANDOM gegen MOCK, 6 h simulierte Zeit
 mit Crash in ETH/SOL, Worker-Neustart, verlorene CEXE-Antworten, Abgleich und leerer Postausgang am Ende).
 Ohne PostgreSQL werden die DB-Tests übersprungen (`make test-unit`).
+
+## Änderungen 0.1.2 (2026-12-11, aus der Trade-Retro 10./11.12.)
+
+- **Nachkauf begrenzt auf das Risikobudget je Asset.** Bisher bekam jeder Nachkauf ein frisches Budget
+  (0,5 % × f_T der Equity), begrenzt nur durch 30 % Bestand und 2 % Gesamtrisiko. Dadurch lief z. B. BTC
+  mit vier Nachkäufen auf rund 4 R Verlust. Jetzt teilen sich Erstkauf und Nachkäufe ein Budget: vom Budget
+  wird das Risiko des vorhandenen Bestands bis zum (ggf. angehobenen) Stop abgezogen (Grenze `ASSET_RISK`,
+  extern `RISK_BUDGET`). Liegt der Stop über dem Einstand, ist das Restrisiko 0 und Nachkauf wieder möglich.
+- **Exit-Grund:** Ein Stop, der nur wegen stündlich neu berechnetem S minimal steigt, solange der Kurs nie
+  über dem Einstand war, bleibt `INITIAL`. Ein Ausstieg dort heißt `STOP_LOSS`, nicht `TRAILING_STOP`.
 
 ## Änderungen 0.1.1 (2026-12-11)
 

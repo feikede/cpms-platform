@@ -52,7 +52,9 @@ def update(st: StopState, bid: Decimal, S: Decimal, T: Decimal, p: RiskParams, *
     high = max(st.high, bid)
     g = gain_in_S(high, st.entry, S)
     trail = high * (1 - p.k_of_g(g) * m_T(T, p) * S)
-    cand, kind = trail, "TRAILING"
+    # Solange der Kurs nie ueber dem Einstand war, ist ein Anheben nur S-Drift: Art bleibt (meist INITIAL),
+    # damit ein Ausstieg dort als STOP_LOSS und nicht als TRAILING_STOP gemeldet wird.
+    cand, kind = trail, ("TRAILING" if high > st.entry else st.kind)
     if g >= p.breakeven_at_g:
         be = breakeven_price(st.entry, p)
         if be > cand:

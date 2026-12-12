@@ -40,6 +40,7 @@ class SizeInput:
     size_hint: Decimal | None = None
     downgrade: bool = False
     stop_distance: Decimal | None = None   # fuer Nachkauf: tatsaechlicher Abstand zum neuen Stop
+    asset_risk: Decimal = ZERO      # Nachkauf: Verlustrisiko des vorhandenen Bestands bis zum Stop (USDC)
 
 
 @dataclass(frozen=True)
@@ -56,12 +57,15 @@ def order_size(x: SizeInput, p: RiskParams) -> SizeResult:
     fT = f_T(x.T, p)
     d = x.stop_distance if x.stop_distance is not None else d_init(x.S, x.T, p)
     r_base = p.r_base / 2 if x.drawdown >= p.dd_reduce else p.r_base
-    G = r_base * x.equity * fT / (d + p.cost_buffer)
+    budget = r_base * x.equity * fT     # Risikobudget je Asset (Rainer: Nachkauf nur bis zum max. Risiko je Asset)
+    G = budget / (d + p.cost_buffer)
     if x.downgrade:
         G *= p.downgrade_size_factor
     raw = G
     limits = {
         "ASSET_LIMIT": p.max_position_pct * x.equity - x.asset_value,
+        # Erstkauf und Nachkaeufe teilen sich ein Budget: vorhandenes Risiko wird abgezogen
+        "ASSET_RISK": (budget - x.asset_risk) / (d + p.cost_buffer) if x.asset_risk > 0 else None,
         "SIZE_HINT": x.size_hint if x.size_hint is not None else None,
         "TOTAL_EXPOSURE": total_exposure_cap(x.T, p) * x.equity - x.total_exposure,
         "OPEN_RISK": (p.max_open_risk_pct * x.equity - x.open_risk) / (d + p.cost_buffer),
@@ -76,6 +80,6 @@ def order_size(x: SizeInput, p: RiskParams) -> SizeResult:
     if G >= min_size:
         return SizeResult(G.quantize(Decimal("0.01")), None, None, raw, binding, d)
     reason = {"ASSET_LIMIT": "WEIGHT_CAP", "TOTAL_EXPOSURE": "WEIGHT_CAP", "OPEN_RISK": "RISK_BUDGET",
-              "USDC": "INSUFFICIENT_USDC"}.get(binding, "BELOW_MIN_ORDER")
-    internal = "ASSET_LIMIT" if binding == "ASSET_LIMIT" else None
+              "ASSET_RISK": "RISK_BUDGET", "USDC": "INSUFFICIENT_USDC"}.get(binding, "BELOW_MIN_ORDER")
+    internal = binding if binding in ("ASSET_LIMIT", "ASSET_RISK") else None
     return SizeResult(max(G, ZERO), reason, internal, raw, binding, d)

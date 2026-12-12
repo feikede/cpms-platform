@@ -33,6 +33,13 @@ class Snapshot:
         return (self.crypto_value / self.equity * 100) if self.equity > 0 else Decimal(0)
 
 
+def position_risk(qty: Decimal, entry: Decimal, stop: Decimal, p: RiskParams) -> Decimal:
+    """Verlust bis zum Stop in USDC, bezogen auf den Einstand, plus Kostenpuffer. 0, wenn der Stop ueber E liegt."""
+    if qty <= 0 or stop >= entry:
+        return Decimal(0)
+    return qty * (entry - stop) + qty * stop * p.cost_buffer
+
+
 def snapshot(c: Connection, quotes: QuoteReader, p: RiskParams) -> Snapshot:
     acct = repo.kv_get(c, "account", {}) or {}
     bal = {k: Decimal(v) for k, v in (acct.get("balances") or {}).items()}
@@ -52,8 +59,7 @@ def snapshot(c: Connection, quotes: QuoteReader, p: RiskParams) -> Snapshot:
         val = qty * bid
         crypto += val
         if r.stop_price is not None and r.avg_entry_price is not None:
-            e, s = Decimal(r.avg_entry_price), Decimal(r.stop_price)
-            risk += qty * max(Decimal(0), e - s) + qty * s * p.cost_buffer * (1 if e > s else 0)
+            risk += position_risk(qty, Decimal(r.avg_entry_price), Decimal(r.stop_price), p)
         by[r.symbol] = {"qty": qty, "bid": bid, "value": val, "position": r}
     return Snapshot(usdc_total, usdc_free, in_flight, crypto, usdc_total + crypto, risk, by,
                     sum(1 for r in rows if r.state in ("ENTRY_PENDING", "OPEN", "EXIT_PENDING")))
