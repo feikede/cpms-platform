@@ -7,6 +7,10 @@ Je Lauf (Standard jede Minute, je System einstellbar):
 4. Antworten/Fehler protokollieren. Ein fehlerhaftes/langsames System bricht nur seinen eigenen Lauf ab.
 
 signal_id ist deterministisch aus System, Symbol und Minute -> Wiederholungen erkennt CPMS als DUPLICATE.
+
+basket_id = Gruppe von Signalsystemen (z. B. RANDOM), name = Auspraegung (z. B. random60, random120).
+Fehlt basket_id in csig.yaml, gilt name. CSIG sendet basket_id im POST /v1/signals mit; CPMS speichert das
+Feld nur (Baskets sind in der CPMS-API deprecated, keine Basket-Logik).
 """
 from __future__ import annotations
 
@@ -49,6 +53,11 @@ class SystemConfig:
     ttl_sec: int = 120
     timeout_sec: float = 20.0
     params: dict = field(default_factory=dict)
+    basket_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.basket_id:
+            self.basket_id = self.name
 
 
 @dataclass
@@ -80,10 +89,15 @@ def load_config(path: str) -> list[SystemConfig]:
     out = []
     for s in data.get("systems", []):
         out.append(SystemConfig(name=s["name"], kind=s.get("kind", s["name"].lower()), enabled=s.get("enabled", True),
+                                basket_id=s.get("basket_id") or s["name"],
                                 interval_sec=int(s.get("interval_sec", 60)),
                                 instruments=[x.upper() for x in s.get("instruments", ["BTC", "ETH", "SOL"])],
                                 ttl_sec=int(s.get("ttl_sec", 120)), timeout_sec=float(s.get("timeout_sec", 20)),
                                 params=s.get("params", {}) or {}))
+    names = [c.name for c in out]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:   # name bildet signal_id und Intervall-Buchfuehrung, muss also eindeutig sein
+        raise ValueError(f"Systemname mehrfach in {path}: {', '.join(dupes)}")
     return out
 
 
@@ -129,7 +143,7 @@ class Runner:
 
     def send(self, cfg: SystemConfig, s: Signal, minute: datetime) -> dict:
         body = {"signal_id": signal_id(cfg.name, s.symbol, minute), "signal_ts": iso(minute), "symbol": s.symbol,
-                "side": s.side, "strategy": cfg.name, "ttl_sec": cfg.ttl_sec}
+                "side": s.side, "strategy": cfg.name, "basket_id": cfg.basket_id, "ttl_sec": cfg.ttl_sec}
         if s.metrics:
             body["metrics"] = s.metrics
         if s.notes:
@@ -162,7 +176,7 @@ def main() -> None:
     setup_logging("csig")
     cfg_path = env("CSIG_CONFIG", "/app/csig.yaml")
     systems = [(c, build_system(c)) for c in load_config(cfg_path)]
-    log.info("CSIG startet mit %s", [c.name for c, _ in systems if c.enabled])
+    log.info("CSIG startet mit %s", [f"{c.basket_id}/{c.name}" for c, _ in systems if c.enabled])
     quotes = QuoteReader(make_engine(env("QUOTES_DB_URL", required=True), pool_size=2))
     cpms = httpx.Client(base_url=env("CPMS_URL", "http://cpos-api:8098"), timeout=10)
     Runner(systems, quotes, cpms).run_forever()

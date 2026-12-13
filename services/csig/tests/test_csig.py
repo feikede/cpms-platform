@@ -58,3 +58,38 @@ def test_load_config(tmp_path):
     p.write_text("systems:\n  - name: RANDOM\n    instruments: [eth]\n    params: {p: 0.5, seed: 3}\n")
     cfg = load_config(str(p))
     assert cfg[0].instruments == ["ETH"] and cfg[0].interval_sec == 60 and cfg[0].params["p"] == 0.5
+
+
+def test_basket_id_from_config_and_sent(make_db, tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("systems:\n"
+                 "  - {basket_id: RANDOM, name: random60, kind: random, interval_sec: 60, instruments: [eth]}\n"
+                 "  - {basket_id: RANDOM, name: random120, kind: random, interval_sec: 120, instruments: [eth]}\n"
+                 "  - {name: SOLO, kind: random, instruments: [eth]}\n")
+    cfgs = load_config(str(p))
+    assert [(c.basket_id, c.name) for c in cfgs] == [("RANDOM", "random60"), ("RANDOM", "random120"), ("SOLO", "SOLO")]
+
+    qe = quotes_engine(make_db("quotes"))
+    put_quote(qe, "ETHUSDC", NOW.replace(second=0), 3000, fetched_at=NOW)
+    sent = []
+
+    def handler(req: httpx.Request):
+        import json
+        sent.append(json.loads(req.content))
+        return httpx.Response(202, json={"status": "PENDING"})
+
+    runner = Runner([(c, RandomSystem(c.name, p=1.0, seed=1)) for c in cfgs], QuoteReader(qe),
+                    httpx.Client(base_url="http://cpms", transport=httpx.MockTransport(handler)), clock=lambda: NOW)
+    runner.run_once()
+    assert sorted((b["basket_id"], b["strategy"], b["signal_id"]) for b in sent) == [
+        ("RANDOM", "random120", "random120-ETH-20261209T0815Z"),
+        ("RANDOM", "random60", "random60-ETH-20261209T0815Z"),
+        ("SOLO", "SOLO", "SOLO-ETH-20261209T0815Z")]
+
+
+def test_duplicate_system_name_rejected(tmp_path):
+    import pytest
+    p = tmp_path / "c.yaml"
+    p.write_text("systems:\n  - {name: random60, kind: random}\n  - {basket_id: X, name: random60, kind: random}\n")
+    with pytest.raises(ValueError, match="random60"):
+        load_config(str(p))

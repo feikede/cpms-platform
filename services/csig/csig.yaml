@@ -1,6 +1,10 @@
 # Signalsysteme fuer CSIG. Jedes System hat eigene Instrumentenliste und eigenes Intervall.
+# basket_id: Gruppe von Signalsystemen (z. B. RANDOM); fehlt sie, gilt name.
+# name:      Auspraegung innerhalb der Gruppe (z. B. random60), muss eindeutig sein (bildet die signal_id).
+# kind:      Implementierung (random); ohne Angabe name in Kleinbuchstaben, bei Namen wie random60 also setzen.
 systems:
-  - name: RANDOM
+  - basket_id: RANDOM
+    name: random60
     kind: random
     enabled: true
     interval_sec: 60

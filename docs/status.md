@@ -1,6 +1,6 @@
 # Umsetzungsstand
 
-Stand 2026-12-11 (Version 0.1.2; 0.1.0 war die erste Implementierung aus der Konzeptphase).
+Stand 2026-12-13 (Version 0.1.3; 0.1.0 war die erste Implementierung aus der Konzeptphase).
 Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten als Stub/TODO aufgeführt.
 
 ## Testlage
@@ -9,6 +9,13 @@ Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten
 einschließlich des Gesamttests `tests/e2e/test_random_vs_mock.py` (RANDOM gegen MOCK, 6 h simulierte Zeit
 mit Crash in ETH/SOL, Worker-Neustart, verlorene CEXE-Antworten, Abgleich und leerer Postausgang am Ende).
 Ohne PostgreSQL werden die DB-Tests übersprungen (`make test-unit`).
+
+## Änderungen 0.1.3 (2026-12-13)
+
+- **CSIG: `basket_id` je System in `csig.yaml`.** `basket_id` = Gruppe (z. B. `RANDOM`), `name` = Ausprägung
+  (z. B. `random60`, `random120`). CSIG sendet `basket_id` im `POST /v1/signals` mit; CPMS speichert das Feld
+  wie bisher nur (API unverändert, Baskets deprecated). Ohne `basket_id` gilt `name`. Doppelte `name`-Werte
+  lehnt CSIG beim Start ab, weil `name` die `signal_id` bildet.
 
 ## Änderungen 0.1.2 (2026-12-11, aus der Trade-Retro 10./11.12.)
 

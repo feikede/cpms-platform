@@ -71,4 +71,5 @@ Neue Entscheidungen bitte hier mit Datum ergänzen.
 | 2026-12-09 | **Eine PostgreSQL-Instanz im Container**, je Service eigene DB und Rolle (`cpms`, `quotes`, `tax_ledger`, `cexe`). Gemeinsamer DB-Ausfallpunkt bewusst akzeptiert. Kein Host-Port. |
 | 2026-12-09 | Externes Docker-Netz **`cpms-net`**, **je Service ein eigenes Compose-File**. Nur der Proxy ist nach außen erreichbar. |
 | 2026-12-09 | Host: **Apache2 auf 80/443** (mehrere Domains) macht TLS und leitet per Pfad (`/cpms/`, `/quotes/`, `/tax/`) an den NGINX-Container auf `127.0.0.1:8088`. Firewall nur **80, 443, 22 (SSH)**. Anmeldung für tax-UI und `/cpms/v1/control/` am Apache (Konzeptvorschlag). |
+| 2026-12-13 | CSIG: **`basket_id` in `csig.yaml`** = Gruppe von Signalsystemen (z. B. RANDOM), `name` = Ausprägung (z. B. random60). CSIG sendet `basket_id` im `POST /v1/signals` mit (vorhandenes, deprecated Feld, API unverändert); CPMS speichert es nur, keine Basket-Logik. Fehlt `basket_id`, gilt `name`. |
 | 2026-12-09 | **Monorepo** in PyCharm, Deploy per Git: Tag auschecken, `compose build`, dann `compose up -d` (`make deploy SERVICE=… TAG=…`). |

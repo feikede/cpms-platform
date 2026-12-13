@@ -1,6 +1,6 @@
 [project]
 name = "csig"
-version = "0.1.0"
+version = "0.1.1"
 description = "CSIG - Rahmen fuer Signalsysteme; ruft Systeme periodisch auf und sendet Signale an CPMS (CPOS-API)"
 requires-python = ">=3.12"
 dependencies = ["cpms-common", "httpx>=0.27", "pyyaml>=6.0", "sqlalchemy>=2.0", "psycopg[binary]>=3.2"]

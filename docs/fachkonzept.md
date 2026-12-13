@@ -369,13 +369,15 @@ CSIG wird ebenfalls neu gebaut. Es ist ein Rahmen, der mehrere Signalsysteme per
 
 | Parameter | Bedeutung | Beispiel |
 | --- | --- | --- |
-| `name` | Name des Systems, wird als `strategy` mitgesendet | `RANDOM` |
+| `basket_id` | Gruppe von Signalsystemen, wird als `basket_id` mitgesendet; fehlt sie, gilt `name` | `RANDOM` |
+| `name` | Ausprägung innerhalb der Gruppe, eindeutig; wird als `strategy` mitgesendet und bildet die `signal_id` | `random60` |
+| `kind` | Implementierung des Systems; ohne Angabe `name` in Kleinbuchstaben | `random` |
 | `enabled` | System an oder aus | `true` |
 | `interval_sec` | Abstand der Läufe | 60 |
 | `instruments` | Instrumente, die das System bewertet | BTC, ETH, SOL |
 | weitere Parameter | systemspezifisch | siehe RANDOM |
 
-**Signale.** `signal_id` ist deterministisch aus System, Symbol und Minute des Laufs. Wiederholt CSIG eine Meldung nach einem Fehler, erkennt CPMS sie deshalb als `DUPLICATE`. `signal_ts` ist die Minute des Laufs, `ttl_sec` ist je System einstellbar (Platzhalter 120 s).
+**Signale.** `signal_id` ist deterministisch aus System, Symbol und Minute des Laufs. Wiederholt CSIG eine Meldung nach einem Fehler, erkennt CPMS sie deshalb als `DUPLICATE`. `signal_ts` ist die Minute des Laufs, `ttl_sec` ist je System einstellbar (Platzhalter 120 s). `basket_id` geht nur zur Zuordnung mit; CPMS speichert das Feld, wertet es aber nicht aus (Baskets in der API deprecated).
 
 **Erstes System: RANDOM.** RANDOM sendet je Lauf und Instrument mit der Wahrscheinlichkeit `p` ein Kaufsignal (`side: LONG`), Standard `p` = 2/1440. Bei Minutentakt sind das im Mittel zwei Signale je Instrument und Tag. Verkaufssignale sendet RANDOM nicht, die Positionen enden über die Stops. Ist der Kurs eines Instruments in der Kursdatenbank veraltet, sendet RANDOM für dieses kein Signal. Für reproduzierbare Tests ist der Startwert des Zufallsgenerators einstellbar.
 
