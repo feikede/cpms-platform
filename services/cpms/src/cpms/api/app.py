@@ -5,14 +5,15 @@ Baskets sind deprecated: Felder werden angenommen und gespeichert, aber nicht au
 """
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse as _StarletteJSON, PlainTextResponse
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,10 +27,58 @@ from cpms_common.symbols import base_of, to_binance
 from cpms_common.timeutil import iso, parse_iso, utcnow
 
 from .. import repo
-from ..params import load_params
+from ..params import RiskParams, load_params
 from ..portfolio import snapshot
 from ..settings import Settings
 from .retro import trades_retro
+
+
+def finite_json(v):
+    """Ersetzt nicht endliche floats (inf, -inf, nan) rekursiv durch None.
+
+    JSON kennt kein Infinity/NaN; Starlette rendert mit allow_nan=False und bricht sonst mit 500 ab.
+    FastAPI wandelt Decimal vor dem Rendern in float um, Decimal('Infinity') wird dabei zu inf.
+    """
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: finite_json(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [finite_json(x) for x in v]
+    return v
+
+
+def has_non_finite(v) -> bool:
+    if isinstance(v, float):
+        return not math.isfinite(v)
+    if isinstance(v, dict):
+        return any(has_non_finite(x) for x in v.values())
+    if isinstance(v, (list, tuple)):
+        return any(has_non_finite(x) for x in v)
+    return False
+
+
+class JSONResponse(_StarletteJSON):
+    """Standard-Antwortklasse der API: Sicherheitsnetz gegen inf/nan in jeder Antwort."""
+
+    def render(self, content) -> bytes:
+        return super().render(finite_json(content))
+
+
+def _param_value(v):
+    if isinstance(v, Decimal):
+        return fmt(v) if v.is_finite() else str(v)       # unbegrenzt: "Infinity" (wie in risk_params gespeichert)
+    if isinstance(v, (list, tuple)):
+        return [_param_value(x) for x in v]
+    return v
+
+
+def jsonable_params(p: RiskParams) -> dict:
+    """Risikoparameter fuer /v1/config: Dezimalzahlen als Strings, auch in Listen (k_steps, trend_weights).
+
+    Die Ausgabe laesst sich mit params.from_dict wieder einlesen (Sicherung vor Parameteraenderungen).
+    """
+    return {k: _param_value(v) for k, v in p.__dict__.items()}
 
 
 class SignalRequest(BaseModel):
@@ -46,6 +95,14 @@ class SignalRequest(BaseModel):
     ttl_sec: int | None = Field(default=None, ge=1)
     metrics: dict | None = None
     notes: str | None = None
+
+    @field_validator("metrics")
+    @classmethod
+    def _metrics_finite(cls, v):
+        # Python liest Infinity/NaN aus JSON als float; jsonb in PostgreSQL lehnt sie ab (sonst 500)
+        if has_non_finite(v):
+            raise ValueError("Infinity/NaN ist in JSON nicht zulaessig")
+        return v
 
 
 class ResumeBody(BaseModel):
@@ -71,7 +128,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, q
     quotes = QuoteReader(quotes_engine or make_engine(settings.quotes_db_url))
     if migrate:
         apply_migrations(engine, find_migrations_dir(__file__))
-    app = FastAPI(title="CPMS (CPOS-API)", version="1.0.0")
+    app = app = FastAPI(title="CPMS (CPOS-API)", version="1.0.0", default_response_class=JSONResponse)
     origins = env_list("CPMS_CORS_ORIGINS", "")
     if origins:
         app.add_middleware(CORSMiddleware, allow_origins=origins,
@@ -401,7 +458,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, q
         return {"service": "cpms", "api": "cpos 1.0.0", "cexe_url": settings.cexe_url, "cexe_mode": mode,
                 "allowed_symbols": [s for s in settings.allowed_symbols if s != "BNB"], "never_trade": ["BNB"],
                 "baskets": "deprecated", "risk_params_version": p.version,
-                "risk_params": {k: (str(v) if not isinstance(v, (int, tuple)) else v) for k, v in p.__dict__.items()}}
+                "risk_params": jsonable_params(p)}
 
     @app.get("/v1/alerts")
     def alerts(since: str | None = None, acknowledged: str | None = None):

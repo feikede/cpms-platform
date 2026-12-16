@@ -1,6 +1,6 @@
 # Umsetzungsstand
 
-Stand 2026-12-13 (Version 0.1.3; 0.1.0 war die erste Implementierung aus der Konzeptphase).
+Stand 2026-12-16 (Version 0.1.4; 0.1.0 war die erste Implementierung aus der Konzeptphase).
 Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten als Stub/TODO aufgeführt.
 
 ## Testlage
@@ -9,6 +9,20 @@ Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten
 einschließlich des Gesamttests `tests/e2e/test_random_vs_mock.py` (RANDOM gegen MOCK, 6 h simulierte Zeit
 mit Crash in ETH/SOL, Worker-Neustart, verlorene CEXE-Antworten, Abgleich und leerer Postausgang am Ende).
 Ohne PostgreSQL werden die DB-Tests übersprungen (`make test-unit`).
+
+## Änderungen 0.1.4 (2026-12-16)
+
+- **`GET /v1/config` lieferte 500** (`Out of range float values are not JSON compliant: inf`). Ursache: die
+  letzte Stufe von `k_steps` hat die Obergrenze `Decimal("Infinity")`; FastAPI wandelt Decimal in Listen zu
+  float, Starlette lehnt `inf` ab. Jetzt gibt `/v1/config` alle Dezimalwerte von `risk_params` als Strings aus,
+  auch in Listen (`k_steps`, `trend_weights`); die offene Obergrenze erscheint als `"Infinity"`, so wie sie in
+  `risk_params` gespeichert ist. Die Ausgabe lässt sich mit `params.from_dict` wieder einlesen (Sicherung).
+  Geändert: `trend_weights` kommt jetzt als `["0.45", "0.35", "0.2"]` statt als Zahlen. `r_base` unverändert.
+- **Sicherheitsnetz für alle Endpunkte:** Die API rendert JSON mit einer eigenen Antwortklasse, die
+  `inf`/`-inf`/`nan` durch `null` ersetzt, statt mit 500 abzubrechen.
+- **`POST /v1/signals` mit `Infinity`/`NaN` in `metrics`** endete mit 500 (jsonb lehnt die Werte ab). Jetzt 400
+  `Schemaverletzung`.
+- Tests: `services/cpms/tests/test_api_json.py`.
 
 ## Änderungen 0.1.3 (2026-12-13)
 
