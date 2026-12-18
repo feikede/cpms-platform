@@ -4,9 +4,8 @@
 secrets/
 **/secrets/*
 !**/secrets/.gitkeep
-.idea/workspace.xml
-.idea/tasks.xml
-.idea/shelf/
+.idea/
+.DS_Store
 __pycache__/
 *.pyc
 .pytest_cache/
