@@ -80,6 +80,9 @@ def build_system(cfg: SystemConfig) -> SignalSystem:
     if cfg.kind == "random":
         from .systems.random_system import RandomSystem
         return RandomSystem(cfg.name, **cfg.params)
+    if cfg.kind == "trend":
+        from .systems.trend_system import TrendSystem
+        return TrendSystem(cfg.name, **cfg.params)
     raise ValueError(f"unbekanntes Signalsystem: {cfg.kind}")
 
 

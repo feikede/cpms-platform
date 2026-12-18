@@ -13,3 +13,29 @@ systems:
     params:
       p: 0.008     # 1/120
       seed: null
+
+  # TREND: Trendfolge (stabiler Aufwaertstrend, Einstieg nach kleinem Ruecksetzer), je Trendphase und Coin
+  # hoechstens ein Signal, keine SHORT-Signale. Schwellen in Vielfachen der Stundenvola sigma des Coins.
+  # Alle Parameter mit Startwerten; Beschreibung in services/csig/src/csig/systems/trend_system.py.
+  - basket_id: TREND
+    name: trend_pb
+    kind: trend
+    enabled: true
+    interval_sec: 60
+    instruments: [BTC, ETH, SOL, AVAX, UNI, HYPE, LINK, DOGE, LTC]
+    ttl_sec: 120
+    timeout_sec: 30      # erster Lauf rechnet 12 h je Coin nach
+    params:
+      entry: pullback        # pullback | breakout
+      ema_h: [1, 4, 12]      # Richtung: EMA 1 h > 4 h > 12 h
+      z_min: 0.8             # Staerke: 6-h-Rendite in sigma * sqrt(6)
+      z_max: 2.5
+      r6_min_pct: 0.8        # mindestens +0,8 % in 6 h
+      r2_min: 0.6            # Stabilitaet: R^2 der 6-h-Geraden
+      er_min: 0.3            # Effizienz ueber 4 h
+      dd_max_x: 0.6          # groesster Ruecksetzer <= 0,6 * sigma * sqrt(6)
+      overext_x: 1.5         # Abstand zum 24-h-EMA <= 1,5 * sigma * sqrt(24) (CPMS-Gate: 2,0)
+      spike_sigma: 1.5       # Anstieg in 60 min <= 1,5 sigma (CPMS-Gate: 2,5)
+      btc_min_z: -0.5        # BTC-6-h-Rendite >= -0,5 * sigma_BTC * sqrt(6)
+      spread_factor: 2       # Spread <= 2 x 24-h-Median (CPMS-Gate: 3)
+      lock_min_h: 8          # Sperre nach Signal: Trendende und mindestens 8 h

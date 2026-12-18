@@ -383,6 +383,19 @@ CSIG is also rebuilt. It is a framework that periodically calls several signal s
 
 **First system: RANDOM.** Per run and instrument, RANDOM sends a buy signal (`side: LONG`) with probability `p`, default `p` = 2/1440. At a one-minute cadence that is on average two signals per instrument and day. RANDOM does not send sell signals; positions end via the stops. If an instrument's quote in the quotes database is stale, RANDOM sends no signal for it. For reproducible tests, the seed of the random number generator is configurable.
 
+**Second system: TREND (trend following, 2026-12-18).** TREND sends a buy signal when a coin has been rising calmly and steadily for several hours, is not yet overextended, and turns up again after a small pullback. It works on the mid price of the minute quotes; all thresholds are multiples of the coin's hourly volatility σ (as in the risk concept, floor 0.7 × 30-day median, S = σ · √12). The target "0.3 to 1.5 % over 2 to 8 hours" is only a yardstick for calibrating the signal logic. CPMS controls the exit via stops and time stops; TREND sends no SHORT signals (Rainer, 2026-12-18).
+
+| No. | Check | Rule (starting value) |
+| --- | --- | --- |
+| 1 | Direction | EMA 1 h > EMA 4 h > EMA 12 h for at least 2 h (checked every 30 min), EMA 4 h higher than 60 min ago |
+| 2 | Strength | 6-h return between 0.8 and 2.5 × σ · √6, at least 0.8 % |
+| 3 | Stability | R² of a line through ln(price) over the last 6 h ≥ 0.6; efficiency (net move / sum of single moves) over 4 h ≥ 0.3; largest pullback in the 6-h window ≤ 0.6 × σ · √6 |
+| 4 | Not overextended | distance to 24-h EMA ≤ 1.5 × σ · √24; rise in 60 min ≤ 1.5 σ; price at most 0.15 S below the 2-h high (stricter than the bull-trap gate) |
+| 5 | Market | BTC 6-h return ≥ −0.5 × σ_BTC · √6; other coins must rise more than BTC over 6 h |
+| 6 | Data | spread ≤ 2 × 24-h median, quote at most 3 min old, at most 5 % gaps in the 24-h window |
+
+Entry `pullback` (default): within the last 90 min the price was at most 0.25 σ above the EMA 1 h, and it is now above the high of the last 15 min. Alternative `breakout`: price above the 6-h high. After a signal the coin is locked for TREND until the trend phase ends (EMA 1 h below EMA 4 h or price more than 0.5 × σ · √4 below EMA 4 h), but at least 8 h. State is kept in memory; on start TREND silently replays the last 12 h and so restores the locks. Indicators are sent in `metrics` (`z6`, `r6_pct`, `r2`, `er`, `dd_sigma`, `dist_ema24_sigma`, `r60_sigma`, `sigma_h`, `btc_r6_pct`), the entry mode in `notes`. In `csig.yaml` TREND runs as `basket_id: TREND`, `name: trend_pb`, on the same nine coins as random60; RANDOM keeps running (Rainer, 2026-12-18).
+
 ## First end-to-end test: RANDOM against MOCK
 
 The first test of the overall system runs with CSIG in system RANDOM and CEXE in MOCK mode, with real Binance quotes from the quotes database. It checks the whole chain without real money.
@@ -649,7 +662,7 @@ cpms-platform/
 │   ├── nginx/            # compose.yml, nginx.conf
 │   ├── quotes_job/       # quote fetching, gap filler, recalibration
 │   ├── quotes_api/       # read-only quote API for web apps
-│   ├── csig/             # src/csig/{framework,systems/random}
+│   ├── csig/             # src/csig/{framework,systems/random,systems/trend}
 │   ├── cpms/             # src/cpms/{api,worker,risk,stops,reconcile,outbox}, migrations/
 │   ├── cexe/             # src/cexe/{api,binance,mock}, migrations/
 │   ├── tax_ledger/       # API, migrations/
