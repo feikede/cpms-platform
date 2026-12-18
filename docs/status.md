@@ -1,6 +1,6 @@
 # Umsetzungsstand
 
-Stand 2026-12-16 (Version 0.1.4; 0.1.0 war die erste Implementierung aus der Konzeptphase).
+Stand 2026-12-18 (Version 0.1.5; 0.1.0 war die erste Implementierung aus der Konzeptphase).
 Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten als Stub/TODO aufgeführt.
 
 ## Testlage
@@ -9,6 +9,19 @@ Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten
 einschließlich des Gesamttests `tests/e2e/test_random_vs_mock.py` (RANDOM gegen MOCK, 6 h simulierte Zeit
 mit Crash in ETH/SOL, Worker-Neustart, verlorene CEXE-Antworten, Abgleich und leerer Postausgang am Ende).
 Ohne PostgreSQL werden die DB-Tests übersprungen (`make test-unit`).
+
+## Änderungen 0.1.5 (2026-12-18)
+
+- **CSIG: neues Signalsystem TREND** (`services/csig/src/csig/systems/trend_system.py`, `kind: trend`).
+  Trendfolge: Kaufsignal bei stabilem Aufwärtstrend, Einstieg nach kleinem Rücksetzer, je Trendphase und
+  Coin höchstens ein Signal, keine SHORT-Signale. Regeln und Startwerte im Fachkonzept, Abschnitt CSIG.
+  In `csig.yaml` als `TREND/trend_pb` für BTC, ETH, SOL, AVAX, UNI, HYPE, LINK, DOGE, LTC eingetragen und
+  aktiv; RANDOM läuft unverändert weiter.
+- Tests: `services/csig/tests/test_trend.py` mit erzeugten Kursreihen (stabiler Trend, Seitwärts, zappeliger
+  Anstieg, Überdehnung, fallender BTC, zwei Trendphasen, Neustart, veralteter Kurs) und ein Lauf gegen die
+  echte Kurs-DB.
+- **Offen:** Die Startwerte sind nicht kalibriert. Vor dem Einsatz mit echtem Geld TREND auf der Kurshistorie
+  nachspielen (Maßstab: 0,3 bis 1,5 % in 2 bis 8 h, 3 bis 6 Signale am Tag). Siehe Stub 12 unten.
 
 ## Änderungen 0.1.4 (2026-12-16)
 
@@ -65,7 +78,7 @@ Fehlerkorrektur Einheiten (Migration `services/cpms/migrations/002_risk_units.sq
 | `services/quotes_job` | Minütlicher Abruf `bookTicker` (bid/ask), Plausibilitätsprüfung, Lückenfüller aus 1m-Klines, Erst-Backfill (`backfill-gaps --initial-days 180`), View `price_hourly`, supercronic-Crontab. |
 | `services/quotes_api` | `/prices`, `/currencies`, `/stats`, `/health` wie alte `quotes_openapi.yml`, Preis = Mid, `volume_24h` = 0, CORS. |
 | `services/cexe` | API 1.1.0, Idempotenz, `DUPLICATE_CLIENT_ORDER_ID`, MOCK (Slippage 1–5 bps, Gebühr in BNB, Bestände in DB, Fehlerinjektion), LIVE gegen Binance REST (Signatur, exchangeInfo-Filter, myTrades für Börsenzeit, Rohantworten mit SHA-256). |
-| `services/csig` | Rahmen (Intervalle, Instrumentenlisten, Timeout je System, Retry bei 5xx, deterministische `signal_id`) und System RANDOM. |
+| `services/csig` | Rahmen (Intervalle, Instrumentenlisten, Timeout je System, Retry bei 5xx, deterministische `signal_id`), Systeme RANDOM und TREND (Trendfolge). |
 | `services/cpms` | Komplette CPOS-API; Worker mit Risikoprüfung (Trend T, Vola S, Sizing, Gewichts- und Exposure-Grenzen, Cooldown, Drawdown/RISK_HALT, Bullenfallen-Gate), Trailing-Stops inkl. Break-even, Zeitstopp, RISK_OFF, Order-Lebenszyklus mit CEXE (Timeouts, Klärung per GET, Teilfills, Restverkauf, Dust), Abgleich gegen `/balances`, BNB-Hinweis, NAV-Snapshots, Postausgang an tax_ledger (nur LIVE). |
 | `services/tax_ledger` | Ausführungen (idempotent, MOCK → 422), manuelle Bewegungen, FIFO je Asset/Konto, § 23 EStG Haltefrist (Europe/Berlin), EUR-Bewertung über EURUSDC, Freigrenze 1.000 €, Jahreszusammenfassung, Export-ZIP (CSV/JSON). Abnahmetests AT-01…18 aus den Anforderungen als Tests. |
 | `services/tax_ledger_ui` | Einfache Web-Oberfläche für Bewegungen, manuelle Ausführungen, Bericht und Export. |
@@ -86,6 +99,7 @@ Fehlerkorrektur Einheiten (Migration `services/cpms/migrations/002_risk_units.sq
 | 9 | Alarme | Kanal offen (Fachkonzept, offene Frage 12). Alarme liegen nur in `cpms.alerts` und unter `GET /v1/alerts`. |
 | 10 | CPMS-API | Unbekannte Felder im Request werden ignoriert (wie CPOS); prüfen, ob das gewünscht ist. |
 | 11 | Fachkonzept, offene Fragen | Brutto/netto von `filled_base` bei Binance, Grundbestand im Konto, Parameterwerte (Startwerte aus dem Risikokonzept). |
+| 12 | `services/csig/src/csig/systems/trend_system.py` | **TREND nicht kalibriert.** Startwerte geschätzt; Auswertungsskript (Nachspielen auf 180 Tagen Minutenkursen, Rendite nach 2/4/8 h, Treffer +0,5 % vor −1 S) fehlt noch. σ beim Nachrechnen nach Neustart je Stunde aus der DB, EMAs schwingen 60 h ein. |
 | 12 | Anmeldung | Basic-Auth für `/tax/` und `/cpms/v1/control/` steht in `deploy/apache/cpms.conf`; htpasswd-Datei auf dem Host anlegen und Vorlage in den VirtualHost einbinden. |
 
 ## Nächste sinnvolle Schritte
