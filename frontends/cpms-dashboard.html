@@ -244,8 +244,10 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 function fmt(v, d = 2) { if (v === null || v === undefined || !isFinite(v)) return "—"; return Number(v).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d}); }
 function fmtS(v, d = 2, suf = "") { if (v === null || v === undefined || !isFinite(v)) return "—"; return (v > 0 ? "+" : v < 0 ? "−" : "") + fmt(Math.abs(v), d) + suf; }
 function cls(v) { return v > 0 ? "up" : v < 0 ? "down" : ""; }
-function px(v) { if (v === null || !isFinite(v)) return "—"; const a = Math.abs(v); return fmt(v, a >= 1000 ? 2 : a >= 10 ? 3 : a >= 1 ? 4 : 6); }
-function qty(v) { if (v === null || !isFinite(v)) return "—"; const a = Math.abs(v); return fmt(v, a >= 100 ? 2 : a >= 1 ? 4 : 6); }
+const DEC = 3; // Nachkommastellen für Kurse, Mengen und Beträge aus der API
+function px(v) { if (v === null || !isFinite(v)) return "—"; return fmt(v, DEC); }
+function qty(v) { if (v === null || !isFinite(v)) return "—"; return fmt(v, DEC); }
+function n3(v) { const x = N(v); return x === null || !isFinite(x) ? (v ?? "—") : fmt(x, DEC); }
 function dur(ms) { if (ms === null || ms === undefined || !isFinite(ms)) return "—"; const m = Math.round(ms / MIN); if (m < 60) return m + "m"; const h = Math.floor(m / 60); if (h < 48) return h + "h " + String(m % 60).padStart(2, "0") + "m"; return Math.floor(h / 24) + "d " + (h % 24) + "h"; }
 const tzOpt = () => cfg.tz === "utc" ? {timeZone: "UTC"} : {};
 function dt(t, withSec) { if (!t) return "—"; const d = new Date(t); return d.toLocaleString("en-GB", {...tzOpt(), month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", ...(withSec ? {second: "2-digit"} : {}), hour12: false}).replace(",", ""); }
@@ -602,7 +604,7 @@ function renderMain() {
       let h = `<div class="t">${dt(t)}</div>`;
       if (s) { const np = navPct[i]; h += tipRow("NAV", fmt(s.nav) + " USDC") + tipRow("NAV Δ", fmtS(np, 2, " %") + " · " + fmtS(np / rStep, 2, " R"), cls(np)) + tipRow("Drawdown", fmt(d.ddV[i], 2) + " %") + tipRow("Invested", fmt(s.inv, 1) + " %") + tipRow("Risk used", fmt(s.risk) + " USDC") + tipRow("USDC free", fmt(s.usdc)); }
       if (bi >= 0 && d.btcV[bi] !== null) h += "<hr>" + tipRow("BTC", fmt(d.btcV[bi], 0)) + tipRow("BTC Δ", fmtS(btcPct[bi], 2, " %"), cls(btcPct[bi]));
-      if (d.eurV[bi]) h += tipRow("EUR/USDC", fmt(d.eurV[bi], 4));
+      if (d.eurV[bi]) h += tipRow("EUR/USDC", fmt(d.eurV[bi], DEC));
       const openAt = all.filter(x => x.opened && x.opened <= t && (!x.closed || x.closed >= t));
       if (openAt.length) h += "<hr>" + openAt.map(x => tipRow(x.symbol + " #" + x.id, "held " + dur(t - x.opened))).join("");
       return h;
@@ -790,7 +792,7 @@ function renderSystem(d) {
       <div>Worker heartbeat</div><div>${age(st.worker_heartbeat)}</div>
       <div>Price data age</div><div class="${st.price_data_age_sec > 120 ? "down" : ""}">${fmt(st.price_data_age_sec, 0)} s</div>
       <div>Last reconcile</div><div>${age(st.last_reconcile)}</div>
-      <div>Reconcile drift</div><div>${st.last_reconcile_drift_pct !== null && st.last_reconcile_drift_pct !== undefined ? fmt(N(st.last_reconcile_drift_pct), 4) + " %" : "—"}</div>
+      <div>Reconcile drift</div><div>${st.last_reconcile_drift_pct !== null && st.last_reconcile_drift_pct !== undefined ? fmt(N(st.last_reconcile_drift_pct), DEC) + " %" : "—"}</div>
       <div>CEXE mode</div><div>${c?.cexe_mode ? tag(c.cexe_mode, c.cexe_mode === "LIVE" ? "info" : "warn") : "—"}</div>
       <div>Tradable</div><div>${esc((c?.allowed_symbols || []).join(" "))}</div>
       <div>Cooldowns</div><div>${cd.length ? cd.map(([s, t]) => esc(s) + " → " + dt(T(t))).join("<br>") : "—"}</div>
@@ -899,7 +901,7 @@ function renderDetail(t, pxs, errs) {
         {h: "Filled base", k: "filled_base", f: r => qty(N(r.filled_base))},
         {h: "Filled USDC", k: "filled_quote", f: r => fmt(N(r.filled_quote))},
         {h: "Avg price", k: "avg_fill_price", f: r => px(N(r.avg_fill_price))},
-        {h: "Fees*", k: "fees", hide: "hide-s", f: r => esc(r.fees ?? "—")},
+        {h: "Fees*", k: "fees", hide: "hide-s", f: r => esc(n3(r.fees))},
       ], t.orders, null, "No orders.")}<div class="note" style="padding:6px 10px">* raw order fee as reported by CEXE (fee asset, usually BNB). P&L fees above are derived in USDC: gross − net.</div></div>
     </div>`;
   // chart
@@ -930,17 +932,17 @@ function renderDetail(t, pxs, errs) {
   detailChart = chart($("#dChart"), $("#dTip"), spec);
 }
 function evText(e) { const p = e.payload || {}; switch (e.event_type) {
-  case "OPENED": return `qty ${p.qty} @ ${p.avg_entry_price}, stop ${p.stop_price}, 1R ${p.r_unit}`;
-  case "TOPPED_UP": return `avg ${p.avg_entry_price}, stop ${p.stop_price}${p.stop_raised ? " (raised)" : ""}`;
-  case "STOP_RAISED": return `${p.from} → ${p.to} ${p.kind}${p.bid ? " · bid " + p.bid : ""}`;
-  case "EXIT_TRIGGERED": return `${p.exit_reason} · qty ${p.qty}`;
-  case "CLOSED": return `${p.exit_reason} · net ${p.realized_pnl}`;
-  case "RECONCILED": return `db ${p.db_qty} → exch ${p.exchange_qty} (${p.drift_pct}%)`;
+  case "OPENED": return `qty ${n3(p.qty)} @ ${n3(p.avg_entry_price)}, stop ${n3(p.stop_price)}, 1R ${n3(p.r_unit)}`;
+  case "TOPPED_UP": return `avg ${n3(p.avg_entry_price)}, stop ${n3(p.stop_price)}${p.stop_raised ? " (raised)" : ""}`;
+  case "STOP_RAISED": return `${n3(p.from)} → ${n3(p.to)} ${p.kind}${p.bid ? " · bid " + n3(p.bid) : ""}`;
+  case "EXIT_TRIGGERED": return `${p.exit_reason} · qty ${n3(p.qty)}`;
+  case "CLOSED": return `${p.exit_reason} · net ${n3(p.realized_pnl)}`;
+  case "RECONCILED": return `db ${n3(p.db_qty)} → exch ${n3(p.exchange_qty)} (${n3(p.drift_pct)}%)`;
   default: return JSON.stringify(p); } }
 function signalKV(t) {
   const s = t.entrySignalRec || t.entrySignal; if (!s) return `<div>Signal</div><div>${esc(t.entrySignalId || "—")}</div>`;
   const rows = [["Signal id", s.signal_id], ["Signal time", dt(T(s.signal_ts), true)], ["Received", (s.received_at || (t.actionSignals.find(x => x.signal_id === s.signal_id) || {}).received_at) ? dt(T(s.received_at || t.actionSignals.find(x => x.signal_id === s.signal_id).received_at), true) : "—"], ["Strategy", s.strategy], ["Side", s.side], ["Validation", s.validation], ["Status", s.status], ["TTL", s.ttl_sec ? s.ttl_sec + " s" : null]];
-  const met = s.metrics || {}; for (const [k, v] of Object.entries(met)) rows.push(["metrics." + k, typeof v === "object" ? JSON.stringify(v) : v]);
+  const met = s.metrics || {}; for (const [k, v] of Object.entries(met)) rows.push(["metrics." + k, typeof v === "object" && v !== null ? JSON.stringify(v) : (v !== null && v !== "" && isFinite(v) && !Number.isInteger(Number(v))) ? n3(v) : v]);
   if (s.notes) rows.push(["Notes", s.notes]);
   const more = t.actionSignals.filter(x => x.signal_id !== s.signal_id); for (const x of more) rows.push(["Action signal", `${x.side} ${x.status}${x.reason_code ? " " + x.reason_code : ""} · ${dt(T(x.received_at))}`]);
   return rows.filter(r => r[1] !== undefined && r[1] !== null).map(([k, v]) => `<div>${esc(k)}</div><div style="word-break:break-all">${esc(v)}</div>`).join("");
