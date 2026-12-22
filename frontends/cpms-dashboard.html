@@ -281,6 +281,9 @@ async function quotes(params) { if (cfg.mock) return MOCK.prices(params); return
 
 /* Fetch a price series from quotes-api. 1m in <=3 day chunks up to 10 days, else 1h. Returns {t:[], v:{SYM:[...]}} */
 async function priceSeries(syms, a, b, field = "price", forceInterval) {
+  // Quotes exist per full minute: snap the window inwards. Same rows, but every chunk is >= 1 min,
+  // so a few ms left over after the last chunk no longer cause start_time == end_time (HTTP 400).
+  a = Math.ceil(a / MIN) * MIN; b = Math.floor(b / MIN) * MIN;
   const span = b - a;
   const interval = forceInterval || (span <= 10 * DAY ? "1m" : "1h");
   const chunk = interval === "1m" ? 3 * DAY : 120 * DAY;
