@@ -13,3 +13,4 @@ Monorepo für **CPMS** (Crypto Position Management System) und seine Dienste: Ku
 python -m pytest                  # alle Tests (PostgreSQL lokal)
 make deploy SERVICE=cpms TAG=v0.1.0
 ```
+![The cpms trader dashboard](./docs/cpms-trader-dashboard.png)
