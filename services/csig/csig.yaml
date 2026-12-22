@@ -11,7 +11,7 @@ systems:
     instruments: [BTC, ETH, SOL, AVAX, UNI, HYPE, LINK, DOGE, LTC]
     ttl_sec: 120
     params:
-      p: 0.008     # 1/120
+      p: 0.0003     # 4/9*24*60 (4 Trades pro Tag)
       seed: null
 
   # TREND: Trendfolge (stabiler Aufwaertstrend, Einstieg nach kleinem Ruecksetzer), je Trendphase und Coin
