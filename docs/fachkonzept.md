@@ -188,7 +188,7 @@ Positionen werden ausschließlich aus Fills gebucht, nie aus dem Orderstatus. Ei
 | Fill | fill\_id, Order, base, price, fee, ts |
 | Position | product\_id, Zustand, Menge netto, Einstandswert inkl. Gebühren, Ø-Einstandspreis, realisierter Gewinn, Stopkurs, Höchstkurs seit Eröffnung, geöffnet und geschlossen am |
 
-**Positionsmodell:** Je Symbol gibt es höchstens eine offene Position, wie es die API mit `/v1/positions/{symbol}` vorgibt. Ein weiteres LONG-Signal stockt die Position bis zum Zielgewicht auf (Order-Absicht `TOPUP`, Ereignis `TOPPED_UP`). Einstand und Stop werden danach neu berechnet, der Stop sinkt dabei nie.
+**Positionsmodell:** Je Symbol gibt es höchstens eine offene Position, wie es die API mit `/v1/positions/{symbol}` vorgibt. Ein weiteres LONG-Signal stockt die Position bis zum Zielgewicht auf (Order-Absicht `TOPUP`, Ereignis `TOPPED_UP`). Einstand und Stop werden danach neu berechnet, der Stop sinkt dabei nie. Nachgekauft wird nur, wenn der Stop danach auf den neuen Break-even passt (Rainer, 2026-12-26).
 
 **Zustände einer Position** (aus der API): `ENTRY_PENDING` (Kauforder läuft) → `OPEN` (mindestens ein Fill) → `EXIT_PENDING` (Verkaufsorder läuft) → `CLOSED`. Kauft eine Einstiegsorder gar nichts, endet die Position als `CANCELLED`. `ERROR` markiert eine Position, die ein Mensch prüfen muss. Jede Änderung wird als Ereignis gespeichert und über die API ausgeliefert, etwa `OPENED`, `STOP_RAISED`, `EXIT_TRIGGERED`, `CLOSED` oder `RECONCILED`. Orders tragen eine Absicht: `ENTRY`, `TOPUP`, `EXIT_SIGNAL`, `EXIT_STOP` oder `EXIT_MANUAL`.
 

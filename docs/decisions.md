@@ -35,6 +35,8 @@ Neue Entscheidungen bitte hier mit Datum ergänzen.
 | 2026-12-06 | Im **starken Abwärtstrend** (T ≤ −0,6) **keine neuen Positionen**. |
 | 2026-12-06 | Wesentliche Parameter **alle 48 h per Backtest rekalibrieren** (Signale der letzten 30 Tage). |
 | 2026-12-08 | **Bullenfallen-Gate**: verdächtige Kaufsignale werden **nur verworfen** (intern `BULL_TRAP` mit Untertyp), kein Warten auf Bestätigung. |
+| 2026-12-26 | **Gewinnsicherung in festen Prozent**: ab +1 % Höchstgewinn hält der Stop mindestens die Hälfte davon (Backtest, siehe `docs/status.md`). |
+| 2026-12-26 | **Nachkauf nur, wenn der Stop auf den neuen Break-even passt** (sonst Ablehnung, nach außen `RISK_BUDGET`, intern `TOPUP_BREAKEVEN`). |
 
 ## Kurse
 

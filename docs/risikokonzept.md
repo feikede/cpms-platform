@@ -189,6 +189,8 @@ m_T und S werden stündlich aktualisiert und wirken sofort auf alle offenen Posi
 
 **Break-even.** Sobald g ≥ 0,5 ist (bei ETH etwa +1,4 %), liegt der Stop mindestens bei E × (1 + Kauf- und Verkaufsgebühr + 0,1 %). Bei 0,075 % Gebühr je Seite (Zahlung in BNB) sind das E × 1,0025.
 
+**Gewinnsicherung.** Sobald der Höchstkurs mindestens 1 % über dem Einstand liegt (profit_lock_at), hält der Stop mindestens die Hälfte des Höchstgewinns: Stop ≥ E × (1 + 0,5 × (H / E − 1)). Es gilt immer der höchste der berechneten Stops. Ein Ausstieg dort heißt TRAILING_STOP.
+
 **RISK_OFF.** Bei Auslösung der Notbremse wird für alle Positionen k = 0,5 und m_T = 0,8 gesetzt, also ein Abstand von 0,4 S zum aktuellen bid, solange RISK_OFF gilt. Ein Sofortverkauf aller Positionen ist nicht vorgesehen.
 
 **Zeitstop**, abgeleitet aus dem Horizont von 6 bis 18 Stunden:
@@ -204,8 +206,8 @@ m_T und S werden stündlich aktualisiert und wirken sofort auf alle offenen Posi
 | Ereignis                     | Höchstkurs H | g    | Abstand | Stop                     |
 |------------------------------|--------------|------|---------|--------------------------|
 | Kauf                         | 3.000        | 0    | 3,59 %  | 2.892                    |
-| ETH steigt um 2 %            | 3.060        | 0,72 | 2,99 %  | 3.008 (Break-even)       |
-| ETH steigt um 4 %            | 3.120        | 1,42 | 2,09 %  | 3.055                    |
+| ETH steigt um 2 %            | 3.060        | 0,72 | 2,99 %  | 3.030 (Gewinnsicherung)  |
+| ETH steigt um 4 %            | 3.120        | 1,42 | 2,09 %  | 3.060 (Gewinnsicherung)  |
 | T fällt auf −0,5 (m_T = 0,9) | 3.120        | 1,42 | 1,75 %  | 3.065                    |
 | ETH fällt auf 3.060          | 3.120        | 1,42 | 1,75 %  | 3.065, Verkauf ausgelöst |
 
@@ -225,9 +227,11 @@ CPMS führt je Coin genau eine Position. Ein weiteres Kaufsignal für einen Coin
 
 4.  Einstand E wird zum gewichteten Durchschnitt inklusive Gebühren. g wird ab jetzt auf diesen Durchschnitt bezogen, H läuft weiter.
 
-5.  Die Zeitstops zählen ab dem letzten Nachkauf. Die Position übernimmt beim Nachkauf die aktuell gültige Parameterversion.
+5.  Nachgekauft wird nur, wenn der Stop danach auf den neuen Break-even passt: E_neu × 1,0025 muss mindestens 0,3 % unter dem bid liegen (topup_min_gap). Der Stop wird dann mindestens dorthin gesetzt. Sonst wird das Signal abgelehnt, nach außen mit RISK_BUDGET, intern mit TOPUP_BREAKEVEN.
 
-**Beispiel.** ETH-Position 540 USDC zu 3.000, Stop auf Break-even bei 3.008. Neues Signal bei 3.060 mit T = +0,4. Der Stop bleibt bei 3.008, der Abstand ist 1,7 %. Rechnerisch wären das 1.050 USDC. Die Bestandsgrenze von 30 % (1.500 USDC) lässt aber nur rund 950 USDC zu. Neuer Einstand rund 3.038. Das Verlustrisiko der ganzen Position bis zum Stop beträgt damit etwa 15 USDC plus Kosten.
+6.  Die Zeitstops zählen ab dem letzten Nachkauf. Die Position übernimmt beim Nachkauf die aktuell gültige Parameterversion.
+
+**Beispiel.** ETH-Position 540 USDC zu 3.000, Stop durch die Gewinnsicherung bei 3.030. Neues Signal bei 3.060 mit T = +0,4. Der Abstand zum Stop ist 1,0 %, gerechnet wird mit dem Mindestabstand 1,5 %. Rechnerisch wären das rund 1.170 USDC. Die Bestandsgrenze von 30 % (1.500 USDC) lässt aber nur rund 950 USDC zu. Neuer Einstand rund 3.038, neuer Break-even rund 3.046. Das liegt mehr als 0,3 % unter 3.060, der Nachkauf ist also erlaubt und der Stop steigt auf 3.046.
 
 **SHORT-Signal.** Die Position wird vollständig per MARKET SELL über CEXE aufgelöst, unabhängig von Trend, Gewinn und Stop. Der Ablauf ist derselbe wie bei einem ausgelösten Stop. Ein SHORT-Signal für einen Coin ohne Position wird protokolliert und ignoriert. Ein SHORT hat Vorrang vor gleichzeitig laufenden Nachkaufsignalen desselben Coins.
 
@@ -362,6 +366,8 @@ Alle Werte sind konfigurierbar und sollten vor dem Livebetrieb per Backtest auf 
 | d_min / d_max                             | Grenzen des Anfangsstops                                       | 1,5 % / 8 %                                                    |
 | k(g) Stufen                               | Abstand je Gewinnstufe                                         | 1,2 / 1,0 / 0,7 / 0,5 bei g \< 0,5 / 0,5–1 / 1–1,5 / ≥ 1,5     |
 | breakeven_at_g                            | Break-even ab Gewinn                                           | 0,5 S                                                          |
+| profit_lock_at / profit_lock_keep         | Gewinnsicherung ab Höchstgewinn / gehaltener Anteil            | 1 % / 50 %                                                     |
+| topup_require_breakeven / topup_min_gap   | Nachkauf nur mit Stop auf Break-even / Mindestabstand zum bid  | ja / 0,3 %                                                     |
 | breakeven_buffer                          | Aufschlag über Gebühren                                        | 0,1 %                                                          |
 | time_stop_soft                            | Ausstieg, wenn g \< 0,5                                        | 18 h                                                           |
 | time_stop_hard                            | Ausstieg unabhängig vom Gewinn                                 | 36 h                                                           |

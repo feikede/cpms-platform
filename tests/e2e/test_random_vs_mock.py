@@ -167,6 +167,11 @@ def test_random_against_mock(system):
             assert abs(Decimal(ev["r_usdc"]) - Decimal(ev["qty"]) * r_unit) < Decimal("0.0001"), ev
             assert Decimal(ev["r_usdc"]) <= Decimal("5000") * Decimal("0.005") * Decimal("1.01"), ev  # <= 0,5 % Equity
             assert Decimal("0.0001") < Decimal(ev["sigma_bar"]) < Decimal("0.005"), ev   # je Minute, nicht 12 h
+        # Nachkauf nur mit Stop auf dem neuen Break-even (E x 1,0025)
+        topups = [r.payload for r in c.execute(text("SELECT payload FROM position_events WHERE event_type='TOPPED_UP'"))]
+        for ev in topups:
+            assert Decimal(ev["stop_price"]) >= Decimal(ev["avg_entry_price"]) * Decimal("1.00249"), ev
+        assert c.execute(text("SELECT count(*) FROM signals WHERE internal_reason='TOPUP_BREAKEVEN'")).scalar() > 0
         events ={r.event_type for r in c.execute(text("SELECT DISTINCT event_type FROM position_events"))}
         assert {"OPENED", "STOP_RAISED", "EXIT_TRIGGERED", "CLOSED"} <= events, events
         closed = [p for p in pos if p.state == "CLOSED"]
@@ -197,3 +202,45 @@ def test_random_against_mock(system):
     assert api.get("/v1/metrics").text.startswith("cpos_")
     retro = api.get("/v1/trades/retro", params={"start_date": "2026-11-30", "end_date": "2026-12-02"}).json()
     assert retro["schema_version"] == "cpos.trade-retro.v1" and retro["summary"]["trades"] == len(closed)
+
+
+def test_topup_sets_stop_to_new_breakeven(system):
+    """Nachkauf durch die ganze Kette: ohne Gewinn abgelehnt, nach +2 % erlaubt mit Stop auf dem neuen Break-even."""
+    api, db, clock, worker = system["api"], system["db"], system["clock"], system["worker"]
+    mids = {s: Decimal(str(round(price(s, START, random.Random(1)), 2))) for s in BASE}
+
+    def minute(i: int, factor: str, signal: bool = False) -> None:
+        m = START + timedelta(minutes=i)
+        put_quotes_bulk(system["qe"], [(s, m, v * Decimal(factor), v * Decimal(factor) * Decimal("1.0001"), "ticker")
+                                       for s, v in mids.items()])
+        clock.t = m + timedelta(seconds=5)
+        if signal:
+            r = api.post("/v1/signals", json={"signal_id": f"t{i}", "signal_ts": m.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                              "symbol": "ETH", "side": "LONG"})
+            assert r.status_code in (200, 202), r.text
+        for k in range(3):
+            clock.t = m + timedelta(seconds=10 + 15 * k)
+            worker.tick()
+
+    def signal(i: int):
+        with db.connect() as c:
+            return c.execute(text("SELECT * FROM signals WHERE signal_id=:s"), {"s": f"t{i}"}).one()
+
+    minute(0, "1", signal=True)
+    assert signal(0).status == "ACCEPTED", signal(0)
+    for i in range(1, 35):
+        minute(i, "1")
+    minute(35, "1", signal=True)
+    # Budget schon verbraucht (ASSET_RISK) oder Break-even passt nicht: nach aussen gleicher Grund
+    assert (signal(35).status, signal(35).reason_code) == ("REJECTED", "RISK_BUDGET")
+    assert signal(35).internal_reason in ("ASSET_RISK", "TOPUP_BREAKEVEN")
+    for i in range(36, 56):
+        minute(i, str(1 + Decimal(i - 35) / 1000))               # +0,1 % je Minute, alle Coins
+    minute(56, "1.02", signal=True)
+    assert signal(56).status == "ACCEPTED", signal(56)
+    with db.connect() as c:
+        pos = c.execute(text("SELECT * FROM positions WHERE symbol='ETH'")).one()
+        assert c.execute(text("SELECT count(*) FROM position_events WHERE event_type='TOPPED_UP'")).scalar() == 1
+    assert pos.state == "OPEN" and pos.stop_kind == "BREAKEVEN"
+    assert abs(pos.stop_price / pos.avg_entry_price - Decimal("1.0025")) < Decimal("0.000001")
+    assert pos.stop_price < mids["ETHUSDC"] * Decimal("1.02")

@@ -37,6 +37,8 @@ Please add new decisions with a date (in the German original first).
 | 2026-12-06 | In a **strong downtrend** (T ≤ −0.6) **no new positions**. |
 | 2026-12-06 | **Recalibrate key parameters every 48 h by backtest** (signals from the last 30 days). |
 | 2026-12-08 | **Bull-trap gate**: suspicious buy signals are **only discarded** (internally `BULL_TRAP` with subtype), no waiting for confirmation. |
+| 2026-12-26 | **Profit lock in fixed percent**: from +1 % peak profit the stop keeps at least half of it (backtest, see `docs/status.md`). |
+| 2026-12-26 | **Top-up only if the stop fits at the new break-even** (otherwise rejected, externally `RISK_BUDGET`, internally `TOPUP_BREAKEVEN`). |
 
 ## Quotes
 

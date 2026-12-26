@@ -191,6 +191,8 @@ m_T and S are updated hourly and take effect immediately on all open positions. 
 
 **Break-even.** As soon as g ≥ 0.5 (for ETH about +1.4 %), the stop is at least at E × (1 + buy and sell fee + 0.1 %). With a 0.075 % fee per side (paid in BNB) that is E × 1.0025.
 
+**Profit lock.** As soon as the peak price is at least 1 % above the entry price (profit_lock_at), the stop keeps at least half of the peak profit: Stop ≥ E × (1 + 0.5 × (H / E − 1)). The highest of the calculated stops always applies. An exit there is called TRAILING_STOP.
+
 **RISK_OFF.** When the emergency brake triggers, k = 0.5 and m_T = 0.8 are set for all positions, i.e. a distance of 0.4 S to the current bid, as long as RISK_OFF applies. An immediate sale of all positions is not planned.
 
 **Time stop**, derived from the 6 to 18 hour horizon:
@@ -206,8 +208,8 @@ m_T and S are updated hourly and take effect immediately on all open positions. 
 | Event                        | High H       | g    | Distance | Stop                      |
 |------------------------------|--------------|------|----------|---------------------------|
 | Buy                          | 3,000        | 0    | 3.59 %   | 2,892                     |
-| ETH rises by 2 %             | 3,060        | 0.72 | 2.99 %   | 3,008 (break-even)        |
-| ETH rises by 4 %             | 3,120        | 1.42 | 2.09 %   | 3,055                     |
+| ETH rises by 2 %             | 3,060        | 0.72 | 2.99 %   | 3,030 (profit lock)       |
+| ETH rises by 4 %             | 3,120        | 1.42 | 2.09 %   | 3,060 (profit lock)       |
 | T falls to −0.5 (m_T = 0.9)  | 3,120        | 1.42 | 1.75 %   | 3,065                     |
 | ETH falls to 3,060           | 3,120        | 1.42 | 1.75 %   | 3,065, sale triggered     |
 
@@ -227,9 +229,11 @@ CPMS holds exactly one position per coin. A further buy signal for a coin with a
 
 4.  Entry price E becomes the weighted average including fees. From now on g refers to this average; H continues.
 
-5.  The time stops count from the last top-up. On top-up the position takes over the currently valid parameter version.
+5.  A top-up is only bought if the stop then fits at the new break-even: E_new × 1.0025 must be at least 0.3 % below the bid (topup_min_gap). The stop is then set at least there. Otherwise the signal is rejected, externally with RISK_BUDGET, internally with TOPUP_BREAKEVEN.
 
-**Example.** ETH position 540 USDC at 3,000, stop at break-even at 3,008. New signal at 3,060 with T = +0.4. The stop stays at 3,008, the distance is 1.7 %. Arithmetically that would be 1,050 USDC. The holding limit of 30 % (1,500 USDC), however, only allows around 950 USDC. New entry price around 3,038. The loss risk of the whole position down to the stop is thus about 15 USDC plus costs.
+6.  The time stops count from the last top-up. On top-up the position takes over the currently valid parameter version.
+
+**Example.** ETH position 540 USDC at 3,000, stop at 3,030 due to the profit lock. New signal at 3,060 with T = +0.4. The distance to the stop is 1.0 %, the calculation uses the minimum distance of 1.5 %. Arithmetically that would be around 1,170 USDC. The holding limit of 30 % (1,500 USDC), however, only allows around 950 USDC. New entry price around 3,038, new break-even around 3,046. That is more than 0.3 % below 3,060, so the top-up is allowed and the stop rises to 3,046.
 
 **SHORT signal.** The position is fully liquidated via MARKET SELL through CEXE, regardless of trend, profit and stop. The flow is the same as for a triggered stop. A SHORT signal for a coin without a position is logged and ignored. A SHORT takes precedence over concurrently running top-up signals for the same coin.
 
@@ -364,6 +368,8 @@ All values are configurable and should be checked by backtest on at least 6 mont
 | d_min / d_max                             | limits of the initial stop                                      | 1.5 % / 8 %                                                     |
 | k(g) steps                                | distance per profit step                                        | 1.2 / 1.0 / 0.7 / 0.5 at g \< 0.5 / 0.5–1 / 1–1.5 / ≥ 1.5       |
 | breakeven_at_g                            | break-even from profit                                          | 0.5 S                                                           |
+| profit_lock_at / profit_lock_keep         | profit lock from peak profit / share kept                       | 1 % / 50 %                                                      |
+| topup_require_breakeven / topup_min_gap   | top-up only with stop at break-even / minimum distance to bid   | yes / 0.3 %                                                     |
 | breakeven_buffer                          | markup above fees                                               | 0.1 %                                                           |
 | time_stop_soft                            | exit if g \< 0.5                                                | 18 h                                                            |
 | time_stop_hard                            | exit regardless of profit                                       | 36 h                                                            |

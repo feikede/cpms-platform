@@ -2,7 +2,7 @@
 
 > English translation of [`docs/status.md`](../docs/status.md). The German original is authoritative and is the one kept up to date.
 
-As of 2026-12-18 (version 0.1.5; 0.1.0 was the first implementation from the concept phase).
+As of 2026-12-26 (version 0.1.6; 0.1.0 was the first implementation from the concept phase).
 Guideline: rather runnable and tested than complete. What is missing is listed below as stub/TODO.
 
 ## Test status
@@ -11,6 +11,19 @@ Guideline: rather runnable and tested than complete. What is missing is listed b
 including the end-to-end test `tests/e2e/test_random_vs_mock.py` (RANDOM against MOCK, 6 h of simulated time
 with a crash in ETH/SOL, worker restart, lost CEXE responses, reconciliation and empty outbox at the end).
 Without PostgreSQL the DB tests are skipped (`make test-unit`).
+
+## Changes 0.1.6 (2026-12-26)
+
+- **Profit lock:** From +1 % peak profit the stop keeps at least half of it (`profit_lock_at`, `profit_lock_keep`).
+  Stop kind and exit reason remain `TRAILING` / `TRAILING_STOP`.
+- **Top-up only with the stop at the new break-even** (`topup_require_breakeven`, `topup_min_gap`). If it does not
+  fit, the signal is rejected: externally `RISK_BUDGET`, internally `TOPUP_BREAKEVEN`. After the top-up the stop kind
+  is `BREAKEVEN`.
+- No migration, API unchanged. Switch off via `risk_params`: `profit_lock_at` = 0, `topup_require_breakeven` = false.
+  After the deploy both rules also apply to open positions.
+- **Backtest** (1 year of Binance minute quotes): hit rate TREND 50 → 59 %, RANDOM 49 → 57 %. The result stays
+  negative (TREND about −0.21 % per trade after costs) and is not demonstrably better than before. Entries must
+  improve before real money is used (stub 12).
 
 ## Changes 0.1.5 (2026-12-18)
 

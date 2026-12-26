@@ -1,6 +1,6 @@
 # Umsetzungsstand
 
-Stand 2026-12-18 (Version 0.1.5; 0.1.0 war die erste Implementierung aus der Konzeptphase).
+Stand 2026-12-26 (Version 0.1.6; 0.1.0 war die erste Implementierung aus der Konzeptphase).
 Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten als Stub/TODO aufgeführt.
 
 ## Testlage
@@ -9,6 +9,19 @@ Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten
 einschließlich des Gesamttests `tests/e2e/test_random_vs_mock.py` (RANDOM gegen MOCK, 6 h simulierte Zeit
 mit Crash in ETH/SOL, Worker-Neustart, verlorene CEXE-Antworten, Abgleich und leerer Postausgang am Ende).
 Ohne PostgreSQL werden die DB-Tests übersprungen (`make test-unit`).
+
+## Änderungen 0.1.6 (2026-12-26)
+
+- **Gewinnsicherung:** Ab +1 % Höchstgewinn hält der Stop mindestens die Hälfte davon (`profit_lock_at`,
+  `profit_lock_keep`). Stop-Art und Ausstiegsgrund bleiben `TRAILING` / `TRAILING_STOP`.
+- **Nachkauf nur mit Stop auf dem neuen Break-even** (`topup_require_breakeven`, `topup_min_gap`). Passt er nicht,
+  wird das Signal abgelehnt: außen `RISK_BUDGET`, intern `TOPUP_BREAKEVEN`. Nach dem Nachkauf ist die Stop-Art
+  `BREAKEVEN`.
+- Keine Migration, API unverändert. Abschalten über `risk_params`: `profit_lock_at` = 0,
+  `topup_require_breakeven` = false. Beide Regeln gelten nach dem Deploy auch für offene Positionen.
+- **Backtest** (1 Jahr Binance-Minutenkurse): Trefferquote TREND 50 → 59 %, RANDOM 49 → 57 %. Das Ergebnis bleibt
+  negativ (TREND rund −0,21 % je Trade nach Kosten) und ist nicht nachweisbar besser als vorher. Vor Echtgeld
+  müssen die Einstiege besser werden (Stub 12).
 
 ## Änderungen 0.1.5 (2026-12-18)
 
