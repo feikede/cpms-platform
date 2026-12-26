@@ -385,6 +385,8 @@ class Worker:
             has_position=active is not None and active.state == "OPEN",
             bid=q.bid if q else None, ask=q.ask if q else None, quote_age_s=self._age(q, now) if q else None,
             T=T, S=S, risk_off=risk_off, size=size_in, gate=gate)
+        if ctx.has_position:
+            ctx.pos_qty, ctx.pos_cost = Decimal(active.qty), Decimal(active.cost_usdc)
         if active is not None and active.state != "OPEN":
             ctx.busy = True
         view = SignalView(sig.signal_id, sig.symbol, sig.side, sig.signal_ts, sig.received_at, sig.ttl_sec,

@@ -1,6 +1,6 @@
 [project]
 name = "cpms"
-version = "0.1.4"
+version = "0.1.6"
 description = "CPMS - Crypto Position Management System: CPOS-kompatible API, Worker (Risiko, Stops, Abgleich, Postausgang)"
 requires-python = ">=3.12"
 dependencies = ["cpms-common", "fastapi>=0.115", "uvicorn[standard]>=0.30", "httpx>=0.27",

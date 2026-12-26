@@ -52,6 +52,10 @@ class RiskParams:
     trend_stop_mult: Decimal = D("0.2")        # m_T = 1 + 0,2 T
     breakeven_at_g: Decimal = D("0.5")
     breakeven_buffer: Decimal = D("0.001")
+    profit_lock_at: Decimal = D("0.01")        # Gewinnsicherung ab H/E - 1 >= 1 % (Rainer); 0 = aus
+    profit_lock_keep: Decimal = D("0.5")       # Anteil des Hoechstgewinns, den der Stop mindestens haelt
+    topup_require_breakeven: bool = True       # Nachkauf nur, wenn der Stop auf den neuen Break-even passt (Rainer)
+    topup_min_gap: Decimal = D("0.003")        # Mindestabstand bid -> neuer Break-even-Stop beim Nachkauf
     fee_rate: Decimal = D("0.00075")           # je Seite, Zahlung in BNB
     time_stop_soft_h: int = 18
     time_stop_hard_h: int = 36

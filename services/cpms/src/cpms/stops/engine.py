@@ -3,8 +3,10 @@
 - Anfangsstop: Stop0 = E (1 - d_init), d_init = min(8 %, max(1,5 %, k_init m_T S))
 - Nachziehen bei jedem Minutenkurs: g = ln(H/E)/S; Stop = max(Stop_alt, H (1 - k(g) m_T S))
 - Break-even ab g >= 0,5: Stop >= E (1 + 2 Gebuehr + 0,1 %)
+- Gewinnsicherung ab H >= E (1 + 1 %): Stop >= E (1 + 0,5 (H/E - 1)), Art TRAILING
 - RISK_OFF: zusaetzlich Stop >= bid (1 - 0,4 S)   (kein Sofortverkauf)
 - Der Stop sinkt NIE.
+- Nachkauf nur, wenn der neue Break-even mindestens 0,3 % unter dem bid liegt; Stop dann mindestens dort
 - Zeitstops: nach 18 h mit g < 0,5, nach 36 h immer (ab letztem Kauf/Nachkauf).
 """
 from __future__ import annotations
@@ -42,6 +44,14 @@ def breakeven_price(entry: Decimal, p: RiskParams) -> Decimal:
     return entry * (1 + 2 * p.fee_rate + p.breakeven_buffer)
 
 
+def profit_lock_price(entry: Decimal, high: Decimal, p: RiskParams) -> Decimal | None:
+    """Gewinnsicherung in festen Prozent: ab profit_lock_at bleibt der Anteil profit_lock_keep des Hoechstgewinns."""
+    if p.profit_lock_at <= 0 or entry <= 0:
+        return None
+    gain = high / entry - 1
+    return entry * (1 + p.profit_lock_keep * gain) if gain >= p.profit_lock_at else None
+
+
 def gain_in_S(high: Decimal, entry: Decimal, S: Decimal) -> Decimal:
     if entry <= 0 or high <= 0 or S <= 0:
         return ZERO
@@ -59,6 +69,9 @@ def update(st: StopState, bid: Decimal, S: Decimal, T: Decimal, p: RiskParams, *
         be = breakeven_price(st.entry, p)
         if be > cand:
             cand, kind = be, "BREAKEVEN"
+    lock = profit_lock_price(st.entry, high, p)
+    if lock is not None and lock > cand:
+        cand, kind = lock, "TRAILING"
     if risk_off:
         ro = bid * (1 - p.risk_off_stop_S * S)
         if ro > cand:
@@ -86,3 +99,13 @@ def time_stop_due(last_entry_at: datetime, now: datetime, g: Decimal, p: RiskPar
 def topup_stop(old_stop: Decimal, price: Decimal, S: Decimal, T: Decimal, p: RiskParams) -> Decimal:
     """Beim Nachkauf: Stop_neu = max(Stop_alt, P_Kauf (1 - d_init)). Sinkt nie."""
     return max(old_stop, price * (1 - d_init(S, T, p)))
+
+
+def topup_entry(qty: Decimal, cost: Decimal, size: Decimal, ask: Decimal, p: RiskParams) -> Decimal:
+    """Voraussichtlicher Einstand nach einem Nachkauf ueber `size` USDC zum ask, inkl. Kaufgebuehr."""
+    return (cost + size * (1 + p.fee_rate)) / (qty + size / ask)
+
+
+def topup_allowed(entry_new: Decimal, bid: Decimal, p: RiskParams) -> bool:
+    """Passt der Stop auf den neuen Break-even, ohne naeher als topup_min_gap am bid zu liegen?"""
+    return not p.topup_require_breakeven or breakeven_price(entry_new, p) <= bid * (1 - p.topup_min_gap)

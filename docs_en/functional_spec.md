@@ -190,7 +190,7 @@ Positions are booked exclusively from fills, never from the order status. A fill
 | Fill | fill\_id, order, base, price, fee, ts |
 | Position | product\_id, state, net quantity, entry value incl. fees, avg. entry price, realized profit, stop price, high since opening, opened and closed at |
 
-**Position model:** There is at most one open position per symbol, as the API prescribes with `/v1/positions/{symbol}`. A further LONG signal tops the position up to the target weight (order intent `TOPUP`, event `TOPPED_UP`). Entry price and stop are then recomputed; the stop never decreases in the process.
+**Position model:** There is at most one open position per symbol, as the API prescribes with `/v1/positions/{symbol}`. A further LONG signal tops the position up to the target weight (order intent `TOPUP`, event `TOPPED_UP`). Entry price and stop are then recomputed; the stop never decreases in the process. A top-up only happens if the stop then fits at the new break-even (Rainer, 2026-12-26).
 
 **Position states** (from the API): `ENTRY_PENDING` (buy order running) → `OPEN` (at least one fill) → `EXIT_PENDING` (sell order running) → `CLOSED`. If an entry order buys nothing at all, the position ends as `CANCELLED`. `ERROR` marks a position that a human must check. Every change is stored as an event and delivered via the API, e.g. `OPENED`, `STOP_RAISED`, `EXIT_TRIGGERED`, `CLOSED` or `RECONCILED`. Orders carry an intent: `ENTRY`, `TOPUP`, `EXIT_SIGNAL`, `EXIT_STOP` or `EXIT_MANUAL`.
 

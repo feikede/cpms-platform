@@ -387,14 +387,20 @@ class OrderManager:
         new_stop = stops.topup_stop(Decimal(pos.stop_price), Decimal(o.avg_fill_price), S, T, p)
         qty = Decimal(pos.qty)
         E = Decimal(pos.cost_usdc) / qty
+        kind = "INITIAL"
+        if p.topup_require_breakeven:         # Nachkauf war nur erlaubt, weil der Stop auf den Break-even passt
+            be = stops.breakeven_price(E, p)
+            new_stop = max(new_stop, be)
+            if new_stop >= be:
+                kind = "BREAKEVEN"
         raised = new_stop > Decimal(pos.stop_price)
         # Risiko je Stueck neu: neuer Einstand minus neuer Stop. Liegt der Stop schon ueber dem Einstand
         # (Break-even/Trailing), bleibt die bisherige Risikoeinheit stehen.
         r_unit = E - new_stop if E > new_stop else Decimal(pos.r_unit)
-        c.execute(text("UPDATE positions SET avg_entry_price=:e, stop_price=:s, stop_kind=CASE WHEN :r THEN 'INITIAL' "
+        c.execute(text("UPDATE positions SET avg_entry_price=:e, stop_price=:s, stop_kind=CASE WHEN :r THEN :k "
                        "ELSE stop_kind END, last_entry_at=:n, params_version=:v, s_entry=:S, sigma_bar=:sb, "
                        "r_unit=:ru, r_usdc=:rq, updated_at=now() WHERE id=:p"),
-                  {"e": E, "s": new_stop, "r": raised, "n": now, "v": p.version, "S": S, "sb": sigma_per_bar(S, p),
+                  {"e": E, "s": new_stop, "r": raised, "k": kind, "n": now, "v": p.version, "S": S, "sb": sigma_per_bar(S, p),
                    "ru": r_unit, "rq": qty * r_unit, "p": pos.id})
         repo.event(c, pos.id, "TOPPED_UP", {"avg_entry_price": fmt(E), "stop_price": fmt(new_stop),
                                             "stop_raised": raised, "r_unit": fmt(r_unit)})

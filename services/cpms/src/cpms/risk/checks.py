@@ -12,6 +12,7 @@ from decimal import Decimal
 from cpms_common.symbols import NEVER_TRADE
 
 from ..params import RiskParams
+from ..stops.engine import topup_allowed, topup_entry
 from .gate import GateInput, check_bull_trap
 from .sizing import SizeInput, SizeResult, order_size
 
@@ -48,6 +49,8 @@ class LongContext:
     risk_off: bool
     size: SizeInput | None
     gate: GateInput | None
+    pos_qty: Decimal | None = None      # nur Nachkauf: Menge und Kosten der offenen Position
+    pos_cost: Decimal | None = None
 
 
 @dataclass
@@ -121,4 +124,10 @@ def evaluate_long(sig: SignalView, c: LongContext, p: RiskParams) -> Decision:
     sz = order_size(c.size, p)
     if sz.reason:
         return Decision("REJECTED", sz.reason, sz.internal, f"binding={sz.binding} raw={sz.raw_size:.2f}", sz)
+    # Nachkauf nur, wenn der Stop danach auf den neuen Break-even passt
+    if c.pos_qty and c.pos_cost is not None:
+        entry_new = topup_entry(c.pos_qty, c.pos_cost, sz.size, c.ask, p)
+        if not topup_allowed(entry_new, c.bid, p):
+            return Decision("REJECTED", "RISK_BUDGET", "TOPUP_BREAKEVEN",
+                            f"neuer Einstand {entry_new:.8f}, Break-even zu nah am bid {c.bid}", sz)
     return Decision("ACCEPTED", size=sz)

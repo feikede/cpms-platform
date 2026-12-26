@@ -50,9 +50,9 @@ def test_stop_example_eth():
     assert abs(s0 - D("2892")) < 1
     state = st.StopState(E, E, s0, "INITIAL")
     u = st.update(state, D(3060), S_ETH, T, P)
-    assert u.raised and u.state.kind == "BREAKEVEN" and abs(u.state.stop - D("3007.5")) < D("0.01")
+    assert u.raised and u.state.kind == "TRAILING" and u.state.stop == D(3030)   # Gewinnsicherung
     u = st.update(u.state, D(3120), S_ETH, T, P)
-    assert abs(u.state.stop - D("3055")) < 1 and u.state.kind == "TRAILING"
+    assert u.state.stop == D(3060) and u.state.kind == "TRAILING"
     u = st.update(u.state, D(3100), S_ETH, D("-0.5"), P)
     assert abs(u.state.stop - D("3065")) < 1
     # Stop sinkt nie
@@ -62,8 +62,30 @@ def test_stop_example_eth():
     assert st.exit_reason_for("INITIAL") == "STOP_LOSS"
 
 
+def test_stop_example_eth_without_profit_lock():
+    p = from_dict({"profit_lock_at": "0"})
+    state = st.StopState(D(3000), D(3000), D(2892), "INITIAL")
+    u = st.update(state, D(3060), S_ETH, D("0.4"), p)
+    assert u.state.kind == "BREAKEVEN" and abs(u.state.stop - D("3007.5")) < D("0.01")
+    u = st.update(u.state, D(3120), S_ETH, D("0.4"), p)
+    assert abs(u.state.stop - D("3055")) < 1 and u.state.kind == "TRAILING"
+
+
+def test_profit_lock():
+    E = D(100)
+    state = st.StopState(E, E, D(96), "INITIAL")
+    assert st.profit_lock_price(E, D("100.99"), P) is None
+    u = st.update(state, D(101), D("0.05"), D(0), P)               # genau +1 %, g < 0,5: nur Sicherung greift
+    assert u.state.stop == D("100.5") and u.state.kind == "TRAILING"
+    u = st.update(u.state, D("102.5"), D("0.05"), D(0), P)
+    assert u.state.stop == D("101.25")                             # Haelfte von +2,5 %
+    u = st.update(u.state, D("101.5"), D("0.05"), D(0), P)
+    assert u.state.stop == D("101.25") and not u.raised            # sinkt nie
+    assert st.triggered(D("101.25"), u.state.stop) and st.exit_reason_for(u.state.kind) == "TRAILING_STOP"
+
+
 def test_risk_off_pulls_stop_close():
-    state = st.StopState(D(100), D(101), D(97), "INITIAL")
+    state = st.StopState(D(100), D("100.8"), D(97), "INITIAL")     # unter +1 %: nur RISK_OFF wirkt
     u = st.update(state, D(100.5), D("0.03"), D(0), P, risk_off=True)
     assert abs(u.state.stop - D("100.5") * (1 - D("0.4") * D("0.03"))) < D("0.0001")
 
@@ -169,6 +191,19 @@ def test_check_order():
     d = evaluate_long(_sig(), _ctx(open_positions=5), P)
     assert d.reason_code == "MAX_POSITIONS"
     assert evaluate_long(_sig(), _ctx(open_positions=5, has_position=True), P).status == "ACCEPTED"
+
+
+def test_topup_only_with_stop_at_new_breakeven():
+    qty, cost = D("0.18"), D("540.405")                             # Einstand 3.002,25
+    # +2 %: neuer Break-even liegt mehr als 0,3 % unter dem bid -> erlaubt
+    up = dict(has_position=True, bid=D(3060), ask=D("3060.3"), pos_qty=qty, pos_cost=cost, gate=None)
+    assert evaluate_long(_sig(), _ctx(**up), P).status == "ACCEPTED"
+    # kaum im Plus oder im Minus -> abgelehnt, nach aussen vorhandener ReasonCode
+    for bid in (D(3012), D(2950)):
+        d = evaluate_long(_sig(), _ctx(**{**up, "bid": bid, "ask": bid + D("0.3")}), P)
+        assert (d.status, d.reason_code, d.internal_reason) == ("REJECTED", "RISK_BUDGET", "TOPUP_BREAKEVEN")
+        off = from_dict({"topup_require_breakeven": False})
+        assert evaluate_long(_sig(), _ctx(**{**up, "bid": bid, "ask": bid + D("0.3")}), off).status == "ACCEPTED"
 
 
 def test_params_from_dict():
