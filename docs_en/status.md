@@ -19,6 +19,9 @@ Without PostgreSQL the DB tests are skipped (`make test-unit`).
   `ask × 1.003` with up to 8 decimals; Binance rejects such prices (`PRICE_FILTER`), and CPMS would then have locked
   the product permanently. MOCK did not reveal this. If the filters are missing (Binance unreachable at startup),
   `/ready` reports it and reloads them; CPMS does not buy until then.
+- **CEXE LIVE: lost orders.** If 60 s after creation Binance knows an order neither under `GET /order` nor in
+  `allOrders`, CEXE reports it as `EXPIRED` without fills; CPMS then sells again with a new ID. When in doubt it stays
+  `SUBMITTED`. CEXE only reports a final status once all fills are available (otherwise it would have sold twice).
 - **Dashboard** starts with 1 day instead of 7 days.
 
 ## Changes 0.1.6 (2026-12-26)
@@ -115,7 +118,6 @@ Unit bug fix (migration `services/cpms/migrations/002_risk_units.sql`, converts 
 | 2 | `services/tax_ledger/.../service.py` `export_zip` | No `tax-report-YYYY.pdf`, no files `opening-tax-lots`, `reconciliation/*`, `evidence/*`. |
 | 3 | `services/tax_ledger/.../engine.py` | Income under § 22 no. 3 EStG (e.g. staking) is not computed, only a warning. |
 | 4 | `services/cexe/src/cexe/binance.py` | **LIVE mode never tested against the real exchange** (only against mocked HTTP responses). Check with a small amount before the first real-money run. |
-| 4a | `services/cexe/src/cexe/binance.py` `refresh` | If an order is lost while sending (timeout, never reached the exchange, `-2013`), it stays `SUBMITTED` forever: coin blocked, a stop sale is not retried, no alert. |
 | 5 | Quote fetching | Done: Binance lists **EURUSDC** (checked 2026-12-31 via `exchangeInfo`). |
 | 6 | `services/quotes_job/Dockerfile` | Pin the SHA checksum for supercronic. |
 | 7 | `services/nginx/nginx.conf` | IP allowlist for `/cpms/` is a placeholder (`203.0.113.10`). |
