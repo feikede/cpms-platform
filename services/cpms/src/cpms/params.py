@@ -18,7 +18,7 @@ D = Decimal
 
 @dataclass(frozen=True)
 class RiskParams:
-    version: int = 0
+    version: int = 1                           # von Rainer gepflegt: bei jeder Aenderung der Codewerte erhoehen
     # Trend T aus BTC
     trend_windows_h: tuple[int, int, int] = (12, 48, 168)
     trend_weights: tuple[Decimal, Decimal, Decimal] = (D("0.45"), D("0.35"), D("0.20"))
@@ -128,7 +128,7 @@ def from_dict(data: dict, base: RiskParams | None = None) -> RiskParams:
 
 
 def load_params(conn: Connection, version: int | None = None) -> RiskParams:
-    """Juengste gueltige Version (oder eine bestimmte) aus risk_params, sonst Startwerte (Version 0)."""
+    """Juengste gueltige Version (oder eine bestimmte) aus risk_params, sonst Codewerte (RiskParams.version)."""
     if version is not None and version > 0:
         row = conn.execute(text("SELECT version, params FROM risk_params WHERE version=:v"), {"v": version}).first()
     else:

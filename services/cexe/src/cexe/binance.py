@@ -17,7 +17,7 @@ import httpx
 
 from cpms_common.decimals import floor_to_step, fmt
 from cpms_common.symbols import product_to_binance
-from cpms_common.timeutil import from_ms
+from cpms_common.timeutil import from_ms, utcnow
 
 from .config import Settings
 from .models import (BackendRejected, BackendUncertain, BackendUnavailable, ExecResult, Fill, OrderRequest,
@@ -30,6 +30,11 @@ STATUS_MAP = {
     "CANCELED": "CANCELLED", "PENDING_CANCEL": "SUBMITTED", "REJECTED": "REJECTED", "EXPIRED": "EXPIRED",
     "EXPIRED_IN_MATCH": "EXPIRED",
 }
+
+
+# So lange nach dem Anlegen gilt eine an der Boerse unbekannte Order als "noch unterwegs". Danach kann sie nicht
+# mehr entstehen: Binance verwirft Anfragen, die aelter als recvWindow (5 s) sind.
+LOST_AFTER_SEC = 60
 
 
 def map_error(code: int | None, msg: str) -> str:
@@ -92,9 +97,12 @@ class BinanceBackend:
             for f in s.get("filters", []):
                 if f["filterType"] == "LOT_SIZE":
                     rules.step_size = Decimal(f["stepSize"]).normalize()
+                elif f["filterType"] == "PRICE_FILTER":
+                    rules.tick_size = Decimal(f["tickSize"]).normalize()
                 elif f["filterType"] in ("NOTIONAL", "MIN_NOTIONAL"):
                     rules.min_notional = Decimal(f.get("minNotional", rules.min_notional))
-            log.info("Filter %s: step=%s min_notional=%s", pid, rules.step_size, rules.min_notional)
+            log.info("Filter %s: step=%s tick=%s min_notional=%s", pid, rules.step_size, rules.tick_size,
+                     rules.min_notional)
 
     # --- Orders ------------------------------------------------------------------
     def execute(self, conn, req: OrderRequest, rules: ProductRules) -> ExecResult:
@@ -110,7 +118,13 @@ class BinanceBackend:
             else:
                 p["quantity"] = fmt(floor_to_step(Decimal(req.base_size), rules.step_size))
         else:
-            p.update(type="LIMIT", timeInForce="IOC", price=fmt(Decimal(req.limit_price)))
+            # Binance lehnt Preise neben dem Raster ab (-1013 PRICE_FILTER). Kauf ab-, Verkauf aufrunden: das
+            # Limit wird nie schlechter als angefordert.
+            price = Decimal(req.limit_price)
+            if rules.tick_size:
+                floored = floor_to_step(price, rules.tick_size)
+                price = floored if req.side == "BUY" or floored == price else floored + rules.tick_size
+            p.update(type="LIMIT", timeInForce="IOC", price=fmt(price))
             qty = (Decimal(req.quote_size) / Decimal(req.limit_price)) if req.side == "BUY" else Decimal(req.base_size)
             p["quantity"] = fmt(floor_to_step(qty, rules.step_size))
         try:
@@ -129,8 +143,9 @@ class BinanceBackend:
             raise BackendRejected(map_error(code, msg), f"{code} {msg}")
         body = r.json()
         res = self._from_order(body, symbol, raw)
-        if not res.fills and body.get("fills"):
+        if not self._complete(body, res.fills) and body.get("fills"):
             res.fills = self._fills_from_full(body, symbol)
+            res.status = STATUS_MAP.get(body.get("status", ""), "SUBMITTED")
         return res
 
     def refresh(self, order_row) -> ExecResult | None:
@@ -142,10 +157,34 @@ class BinanceBackend:
         if r.status_code == 400:
             code, _ = self._err(r)
             if code == -2013:   # an der Boerse (noch) nicht auffindbar -> bleibt SUBMITTED, nie 404
-                return None
+                return self._resolve_missing(order_row, symbol, r.text)
         if r.status_code >= 400:
             raise BackendUnavailable(f"Binance {r.status_code}")
         return self._from_order(r.json(), symbol, [("GET /api/v3/order", r.text)])
+
+    def _resolve_missing(self, order_row, symbol: str, raw_text: str) -> ExecResult | None:
+        """Order an der Boerse unbekannt. Erst wenn sie sicher nicht mehr entstehen kann UND auch in der Orderliste
+        (allOrders, zweite Datenquelle) fehlt, gilt sie als verloren: EXPIRED ohne Fill. CPMS verkauft dann mit
+        neuer ID nach. Im Zweifel bleibt sie SUBMITTED, damit nie doppelt gehandelt wird."""
+        created = order_row["created_at"]
+        if (utcnow() - created).total_seconds() < LOST_AFTER_SEC:
+            return None
+        t0 = int(created.timestamp() * 1000)
+        try:
+            r = self._signed("GET", "/api/v3/allOrders", {"symbol": symbol, "startTime": t0 - 60_000,
+                                                          "endTime": t0 + 600_000, "limit": 1000})
+        except httpx.HTTPError as e:
+            raise BackendUnavailable(str(e)) from e
+        if r.status_code != 200:
+            raise BackendUnavailable(f"Binance allOrders {r.status_code}")
+        orders = r.json()
+        for o in orders:
+            if o.get("clientOrderId") == order_row["client_order_id"]:
+                return self._from_order(o, symbol, [("GET /api/v3/allOrders", json.dumps(o))])
+        if len(orders) >= 1000:      # Liste evtl. abgeschnitten -> kein Beweis
+            return None
+        log.warning("Order %s hat Binance nie erreicht, gilt als EXPIRED", order_row["client_order_id"])
+        return ExecResult(status="EXPIRED", raw=[("GET /api/v3/order", raw_text), ("GET /api/v3/allOrders", r.text)])
 
     def cancel(self, order_row) -> ExecResult | None:
         symbol = product_to_binance(order_row["product_id"])
@@ -164,7 +203,13 @@ class BinanceBackend:
                          raw=raw)
         if Decimal(body.get("executedQty", "0") or "0") > 0 and res.exchange_order_id:
             res.fills = self._my_trades(symbol, res.exchange_order_id, res.raw)
+        if not self._complete(body, res.fills):
+            res.status = "SUBMITTED"    # Endstatus erst melden, wenn alle Fills da sind (sonst Nachverkauf doppelt)
         return res
+
+    @staticmethod
+    def _complete(body: dict, fills: list[Fill]) -> bool:
+        return sum((f.base for f in fills), Decimal(0)) == Decimal(body.get("executedQty", "0") or "0")
 
     def _my_trades(self, symbol: str, order_id: str, raw: list) -> list[Fill]:
         """Fills mit Boersenzeitpunkt (myTrades liefert time je Trade)."""
@@ -182,7 +227,6 @@ class BinanceBackend:
 
     @staticmethod
     def _fills_from_full(body: dict, symbol: str) -> list[Fill]:
-        from cpms_common.timeutil import utcnow
         out = []
         for f in body.get("fills", []):
             q = Decimal(f["qty"])
@@ -217,4 +261,9 @@ class BinanceBackend:
             return False, [f"Binance nicht erreichbar: {e}"]
         if not (self.s.binance_api_key and self.s.binance_api_secret):
             return False, ["BINANCE_API_KEY/SECRET fehlen"]
+        if any(r.tick_size is None for r in self.s.products.values()):
+            self.load_filters(self.s.products)     # exchangeInfo war beim Start nicht ladbar -> nachholen
+            missing = [k for k, r in self.s.products.items() if r.tick_size is None]
+            if missing:
+                return False, [f"Boersenfilter fehlen: {', '.join(missing)}"]
         return True, []

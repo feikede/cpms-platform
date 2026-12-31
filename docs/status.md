@@ -1,6 +1,6 @@
 # Umsetzungsstand
 
-Stand 2026-12-26 (Version 0.1.6; 0.1.0 war die erste Implementierung aus der Konzeptphase).
+Stand 2026-12-31 (CPMS 0.1.6; 0.1.0 war die erste Implementierung aus der Konzeptphase).
 Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten als Stub/TODO aufgeführt.
 
 ## Testlage
@@ -9,6 +9,18 @@ Leitlinie: lieber lauffähig und getestet als vollständig. Was fehlt, ist unten
 einschließlich des Gesamttests `tests/e2e/test_random_vs_mock.py` (RANDOM gegen MOCK, 6 h simulierte Zeit
 mit Crash in ETH/SOL, Worker-Neustart, verlorene CEXE-Antworten, Abgleich und leerer Postausgang am Ende).
 Ohne PostgreSQL werden die DB-Tests übersprungen (`make test-unit`).
+
+## Änderungen 2026-12-31 (vor dem ersten LIVE-Lauf)
+
+- **`RiskParams.version` = 1** (bisher 0). Rainer erhöht den Wert bei jeder Änderung der Codewerte.
+- **CEXE LIVE: Limitpreis auf das Preisraster der Börse gerundet** (`tickSize` aus `exchangeInfo`). CPMS sendet
+  `ask × 1,003` mit bis zu 8 Nachkommastellen; Binance lehnt solche Preise ab (`PRICE_FILTER`), und CPMS hätte das
+  Produkt danach dauerhaft gesperrt. Im MOCK fiel das nicht auf. Fehlen die Filter (Binance beim Start nicht
+  erreichbar), meldet `/ready` das und lädt sie nach; bis dahin kauft CPMS nicht.
+- **CEXE LIVE: verlorene Orders.** Kennt Binance eine Order 60 s nach dem Anlegen weder unter `GET /order` noch in
+  `allOrders`, meldet CEXE sie als `EXPIRED` ohne Fill; CPMS verkauft dann mit neuer ID nach. Im Zweifel bleibt sie
+  `SUBMITTED`. Einen Endstatus meldet CEXE erst, wenn alle Fills vorliegen (sonst wäre doppelt verkauft worden).
+- **Dashboard** startet mit 1 Tag statt 7 Tagen.
 
 ## Änderungen 0.1.6 (2026-12-26)
 
@@ -105,7 +117,7 @@ Fehlerkorrektur Einheiten (Migration `services/cpms/migrations/002_risk_units.sq
 | 2 | `services/tax_ledger/.../service.py` `export_zip` | Kein `tax-report-YYYY.pdf`, keine Dateien `opening-tax-lots`, `reconciliation/*`, `evidence/*`. |
 | 3 | `services/tax_ledger/.../engine.py` | Einkünfte nach § 22 Nr. 3 EStG (z. B. Staking) werden nicht berechnet, nur Warnung. |
 | 4 | `services/cexe/src/cexe/binance.py` | **LIVE-Modus nie gegen die echte Börse getestet** (nur gegen gemockte HTTP-Antworten). Vor dem ersten Echtgeld-Lauf mit kleinem Betrag prüfen. |
-| 5 | Kursabruf | Prüfen, ob Binance das Paar **EURUSDC** tatsächlich führt (sonst Umweg über EURUSDT/USDCUSDT o. ä.). |
+| 5 | Kursabruf | Erledigt: Binance führt **EURUSDC** (geprüft 2026-12-31 über `exchangeInfo`). |
 | 6 | `services/quotes_job/Dockerfile` | SHA-Prüfsumme für supercronic pinnen. |
 | 7 | `services/nginx/nginx.conf` | IP-Allowlist für `/cpms/` ist ein Platzhalter (`203.0.113.10`). |
 | 8 | `deploy/backup.sh` | Ziel außerhalb des Hosts und age-Schlüssel festlegen; kein eigener Backup-Container. |

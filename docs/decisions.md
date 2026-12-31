@@ -37,6 +37,7 @@ Neue Entscheidungen bitte hier mit Datum ergänzen.
 | 2026-12-08 | **Bullenfallen-Gate**: verdächtige Kaufsignale werden **nur verworfen** (intern `BULL_TRAP` mit Untertyp), kein Warten auf Bestätigung. |
 | 2026-12-26 | **Gewinnsicherung in festen Prozent**: ab +1 % Höchstgewinn hält der Stop mindestens die Hälfte davon (Backtest, siehe `docs/status.md`). |
 | 2026-12-26 | **Nachkauf nur, wenn der Stop auf den neuen Break-even passt** (sonst Ablehnung, nach außen `RISK_BUDGET`, intern `TOPUP_BREAKEVEN`). |
+| 2026-12-27 | **`RiskParams.version` pflegt Rainer selbst** (Start mit 1): Codewerte werden nur zusammen mit `version` geändert. |
 
 ## Kurse
 
@@ -73,6 +74,7 @@ Neue Entscheidungen bitte hier mit Datum ergänzen.
 | 2026-12-09 | **Eine PostgreSQL-Instanz im Container**, je Service eigene DB und Rolle (`cpms`, `quotes`, `tax_ledger`, `cexe`). Gemeinsamer DB-Ausfallpunkt bewusst akzeptiert. Kein Host-Port. |
 | 2026-12-09 | Externes Docker-Netz **`cpms-net`**, **je Service ein eigenes Compose-File**. Nur der Proxy ist nach außen erreichbar. |
 | 2026-12-09 | Host: **Apache2 auf 80/443** (mehrere Domains) macht TLS und leitet per Pfad (`/cpms/`, `/quotes/`, `/tax/`) an den NGINX-Container auf `127.0.0.1:8088`. Firewall nur **80, 443, 22 (SSH)**. Anmeldung für tax-UI und `/cpms/v1/control/` am Apache (Konzeptvorschlag). |
+| 2026-12-31 | **LIVE-Start am 2027-01-01 mit RANDOM und TREND**: beide Signalsysteme kaufen mit echtem Geld, `csig.yaml` bleibt unverändert. |
 | 2026-12-18 | CSIG: zweites System **TREND** (Trendfolge, `basket_id: TREND`, `name: trend_pb`), Instrumente BTC, ETH, SOL, AVAX, UNI, HYPE, LINK, DOGE, LTC. Den **Ausstieg steuert CPMS**, TREND sendet keine SHORT-Signale. „0,3 bis 1,5 % in 2 bis 8 h“ ist nur Maßstab zur Kalibrierung der Signal-Logik. RANDOM läuft während des Tests weiter. |
 | 2026-12-13 | CSIG: **`basket_id` in `csig.yaml`** = Gruppe von Signalsystemen (z. B. RANDOM), `name` = Ausprägung (z. B. random60). CSIG sendet `basket_id` im `POST /v1/signals` mit (vorhandenes, deprecated Feld, API unverändert); CPMS speichert es nur, keine Basket-Logik. Fehlt `basket_id`, gilt `name`. |
 | 2026-12-09 | **Monorepo** in PyCharm, Deploy per Git: Tag auschecken, `compose build`, dann `compose up -d` (`make deploy SERVICE=… TAG=…`). |
