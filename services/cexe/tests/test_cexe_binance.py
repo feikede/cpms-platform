@@ -79,3 +79,44 @@ def test_limit_ioc_quantity_and_balances():
     bal, holds = b.balances()
     assert bal["USDC"] == Decimal("12") and holds["USDC"] == Decimal("2")
     assert json.loads(json.dumps({"ok": True}))
+
+
+def test_limit_price_is_rounded_to_tick_size():
+    """CPMS sendet ask * 1,003 mit 8 Nachkommastellen; Binance akzeptiert nur Vielfache von tickSize."""
+    sent = []
+
+    def handler(req):
+        if req.url.path == "/api/v3/exchangeInfo":
+            return httpx.Response(200, json={"symbols": [{"symbol": "BTCUSDC", "status": "TRADING", "filters": [
+                {"filterType": "PRICE_FILTER", "tickSize": "0.01000000"},
+                {"filterType": "LOT_SIZE", "stepSize": "0.00001000"},
+                {"filterType": "NOTIONAL", "minNotional": "5.00000000"}]}]})
+        sent.append(dict(req.url.params))
+        return httpx.Response(200, json={"orderId": 1, "status": "EXPIRED", "executedQty": "0"})
+
+    b = _backend(handler)
+    rules = ProductRules("BTC-USDC", Decimal("0.00001"), Decimal("5"))
+    b.load_filters({"BTC-USDC": rules})
+    assert rules.tick_size == Decimal("0.01")
+    for side, size in (("BUY", {"quote_size": "500"}), ("SELL", {"base_size": "0.005"})):
+        b.execute(None, OrderRequest(client_order_id=side, product_id="BTC-USDC", side=side, type="LIMIT_IOC",
+                                     limit_price="97291.01003", **size), rules)
+    assert [s["price"] for s in sent] == ["97291.01", "97291.02"]
+
+
+def test_ready_reloads_missing_filters():
+    state = {"ok": False}
+
+    def handler(req):
+        if req.url.path == "/api/v3/exchangeInfo":
+            if not state["ok"]:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"symbols": [{"symbol": "ETHUSDC", "status": "TRADING", "filters": [
+                {"filterType": "PRICE_FILTER", "tickSize": "0.01000000"}]}]})
+        return httpx.Response(200, json={})
+
+    b = _backend(handler)
+    b.s.products = {"ETH-USDC": ProductRules("ETH-USDC", Decimal("0.0001"), Decimal("5"))}
+    assert b.ready() == (False, ["Boersenfilter fehlen: ETH-USDC"])
+    state["ok"] = True
+    assert b.ready() == (True, [])

@@ -67,6 +67,7 @@ class ProductRules:
     min_notional: Decimal
     max_notional: Decimal | None = None
     trading_enabled: bool = True
+    tick_size: Decimal | None = None      # Preisraster (LIVE aus exchangeInfo)
 
 
 class BackendRejected(Exception):

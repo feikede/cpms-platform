@@ -92,9 +92,12 @@ class BinanceBackend:
             for f in s.get("filters", []):
                 if f["filterType"] == "LOT_SIZE":
                     rules.step_size = Decimal(f["stepSize"]).normalize()
+                elif f["filterType"] == "PRICE_FILTER":
+                    rules.tick_size = Decimal(f["tickSize"]).normalize()
                 elif f["filterType"] in ("NOTIONAL", "MIN_NOTIONAL"):
                     rules.min_notional = Decimal(f.get("minNotional", rules.min_notional))
-            log.info("Filter %s: step=%s min_notional=%s", pid, rules.step_size, rules.min_notional)
+            log.info("Filter %s: step=%s tick=%s min_notional=%s", pid, rules.step_size, rules.tick_size,
+                     rules.min_notional)
 
     # --- Orders ------------------------------------------------------------------
     def execute(self, conn, req: OrderRequest, rules: ProductRules) -> ExecResult:
@@ -110,7 +113,13 @@ class BinanceBackend:
             else:
                 p["quantity"] = fmt(floor_to_step(Decimal(req.base_size), rules.step_size))
         else:
-            p.update(type="LIMIT", timeInForce="IOC", price=fmt(Decimal(req.limit_price)))
+            # Binance lehnt Preise neben dem Raster ab (-1013 PRICE_FILTER). Kauf ab-, Verkauf aufrunden: das
+            # Limit wird nie schlechter als angefordert.
+            price = Decimal(req.limit_price)
+            if rules.tick_size:
+                floored = floor_to_step(price, rules.tick_size)
+                price = floored if req.side == "BUY" or floored == price else floored + rules.tick_size
+            p.update(type="LIMIT", timeInForce="IOC", price=fmt(price))
             qty = (Decimal(req.quote_size) / Decimal(req.limit_price)) if req.side == "BUY" else Decimal(req.base_size)
             p["quantity"] = fmt(floor_to_step(qty, rules.step_size))
         try:
@@ -217,4 +226,9 @@ class BinanceBackend:
             return False, [f"Binance nicht erreichbar: {e}"]
         if not (self.s.binance_api_key and self.s.binance_api_secret):
             return False, ["BINANCE_API_KEY/SECRET fehlen"]
+        if any(r.tick_size is None for r in self.s.products.values()):
+            self.load_filters(self.s.products)     # exchangeInfo war beim Start nicht ladbar -> nachholen
+            missing = [k for k, r in self.s.products.items() if r.tick_size is None]
+            if missing:
+                return False, [f"Boersenfilter fehlen: {', '.join(missing)}"]
         return True, []
