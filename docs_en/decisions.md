@@ -39,6 +39,7 @@ Please add new decisions with a date (in the German original first).
 | 2026-12-08 | **Bull-trap gate**: suspicious buy signals are **only discarded** (internally `BULL_TRAP` with subtype), no waiting for confirmation. |
 | 2026-12-26 | **Profit lock in fixed percent**: from +1 % peak profit the stop keeps at least half of it (backtest, see `docs/status.md`). |
 | 2026-12-26 | **Top-up only if the stop fits at the new break-even** (otherwise rejected, externally `RISK_BUDGET`, internally `TOPUP_BREAKEVEN`). |
+| 2026-12-27 | **Rainer maintains `RiskParams.version` personally** (starting with 1): code values are only changed together with `version`. |
 
 ## Quotes
 

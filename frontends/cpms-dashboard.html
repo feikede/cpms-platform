@@ -266,7 +266,8 @@ const stateKind = s => ({ACTIVE: "good", DEGRADED: "warn", PAUSED: "warn", HALT_
 const sigKind = s => ({ACCEPTED: "good", REJECTED: "bad", NOOP: "neutral", PENDING: "info", DUPLICATE: "neutral"}[s] || "neutral");
 
 /* ================================================================ app state */
-let startMs = Number(qp.get("from")) || (Date.now() - 7 * DAY);
+const DEFAULT_DAYS = 1; // Zeitraum beim Start; muss einem data-preset-Knopf entsprechen
+let startMs = Number(qp.get("from")) || (Date.now() - DEFAULT_DAYS * DAY);
 const S = { data: null, errors: [], tab: "positions", sort: {}, sigFilter: {status: "", symbol: "", q: ""}, showR: true, showM: true, showDD: true, loading: false, lastUpdate: null };
 
 /* ================================================================ HTTP */
@@ -958,7 +959,7 @@ $("#startInput").value = toLocalInput(startMs);
 $("#startInput").onchange = e => { const v = Date.parse(e.target.value); if (isFinite(v)) { startMs = v; markPreset(); loadAll(); } };
 document.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => { startMs = Date.now() - +b.dataset.preset * DAY; $("#startInput").value = toLocalInput(startMs); markPreset(+b.dataset.preset); loadAll(); });
 function markPreset(p) { document.querySelectorAll("[data-preset]").forEach(b => b.classList.toggle("on", +b.dataset.preset === p)); }
-markPreset(7);
+markPreset(DEFAULT_DAYS);
 $("#btnUpdate").onclick = () => { resetTimer(); loadAll(); };
 $("#tabs").onclick = e => { const b = e.target.closest(".tab"); if (b) { S.tab = b.dataset.tab; renderTab(); } };
 const tg = (id, key) => $(id).onclick = () => { S[key] = !S[key]; $(id).classList.toggle("on", S[key]); renderMain(); };

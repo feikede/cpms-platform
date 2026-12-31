@@ -37,6 +37,7 @@ Neue Entscheidungen bitte hier mit Datum ergänzen.
 | 2026-12-08 | **Bullenfallen-Gate**: verdächtige Kaufsignale werden **nur verworfen** (intern `BULL_TRAP` mit Untertyp), kein Warten auf Bestätigung. |
 | 2026-12-26 | **Gewinnsicherung in festen Prozent**: ab +1 % Höchstgewinn hält der Stop mindestens die Hälfte davon (Backtest, siehe `docs/status.md`). |
 | 2026-12-26 | **Nachkauf nur, wenn der Stop auf den neuen Break-even passt** (sonst Ablehnung, nach außen `RISK_BUDGET`, intern `TOPUP_BREAKEVEN`). |
+| 2026-12-27 | **`RiskParams.version` pflegt Rainer selbst** (Start mit 1): Codewerte werden nur zusammen mit `version` geändert. |
 
 ## Kurse
 
